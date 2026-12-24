@@ -43,3 +43,7 @@ _Avoid_: build, run (alone)
 **Firmware Release**:
 A durable published download of one specific **Firmware Image** from a **Build Run**, as opposed to a temporary build artifact that expires.
 _Avoid_: artifact, release build
+
+**Latest Stable Release**:
+The newest stable upstream OpenWrt tag in existence when a build runs, resolved at build time rather than recorded in this repository.
+_Avoid_: pinned ref, branch HEAD, snapshot, latest (alone)

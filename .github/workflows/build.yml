@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      openwrt_ref:
+        description: "OpenWrt release to build (empty = latest stable, e.g. v25.12.7 to pin)"
+        type: string
+        default: ""
+        required: false
       release:
         description: "Create a GitHub Release with the firmware files"
         type: boolean
@@ -31,6 +36,7 @@ jobs:
       artifact_name: ${{ steps.meta.outputs.artifact_name }}
       build_date: ${{ steps.meta.outputs.build_date }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
+      openwrt_ref: ${{ steps.upstream.outputs.ref }}
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -64,8 +70,9 @@ jobs:
             echo "artifact_name=redmi-ac2100-firmware-$build_date-$short_sha"
           } >> "$GITHUB_OUTPUT"
 
-      # Push runs stop here: clone the pinned tree, install feeds, expand
-      # the seed and verify the device selection (scripts/build.sh default).
+      # Push runs stop here: resolve the latest stable release (or reuse
+      # the tree), install feeds, expand the seed and verify the device
+      # selection (scripts/build.sh default).
       - name: Verify (push)
         if: github.event_name == 'push'
         run: ./scripts/build.sh
@@ -75,30 +82,47 @@ jobs:
       # the clone inside build.sh).
       - name: Prepare build tree (manual)
         if: github.event_name == 'workflow_dispatch'
+        env:
+          OPENWRT_REF: ${{ inputs.openwrt_ref }}
         run: ./scripts/build.sh
+
+      # The resolved ref is whatever tag the prepared tree actually sits
+      # on; derive cache keys and release text from it, never hard-code.
+      - name: Resolve OpenWrt ref
+        if: github.event_name == 'workflow_dispatch'
+        id: upstream
+        run: |
+          ref=$(git -C openwrt describe --tags --exact-match HEAD)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "### OpenWrt ref"
+            echo ""
+            echo "$ref"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache download directory
         if: github.event_name == 'workflow_dispatch'
         uses: actions/cache@v6
         with:
           path: openwrt/dl
-          key: ${{ runner.os }}-openwrt-dl-v25.12.7-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
+          key: ${{ runner.os }}-openwrt-dl-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
           restore-keys: |
-            ${{ runner.os }}-openwrt-dl-v25.12.7-
+            ${{ runner.os }}-openwrt-dl-${{ steps.upstream.outputs.ref }}-
 
       - name: Cache ccache
         if: github.event_name == 'workflow_dispatch'
         uses: actions/cache@v6
         with:
           path: openwrt/.ccache
-          key: ${{ runner.os }}-openwrt-ccache-v25.12.7-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
+          key: ${{ runner.os }}-openwrt-ccache-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
           restore-keys: |
-            ${{ runner.os }}-openwrt-ccache-v25.12.7-
+            ${{ runner.os }}-openwrt-ccache-${{ steps.upstream.outputs.ref }}-
 
       - name: Full firmware build
         if: github.event_name == 'workflow_dispatch'
         env:
           OPENWRT_WITH_CCACHE: "1"
+          OPENWRT_REF: ${{ inputs.openwrt_ref }}
         run: |
           if ./scripts/build.sh --build; then
             exit 0
@@ -145,7 +169,7 @@ jobs:
           files: |
             release-assets/*
           body: |
-            OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (pinned OpenWrt `v25.12.7`).
+            OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`).
 
             Files:
             - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).

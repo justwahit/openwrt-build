@@ -1,8 +1,9 @@
 # OpenWrt build for Xiaomi Redmi Router AC2100
 
-Builds OpenWrt (pinned `v25.12.7` from <https://github.com/openwrt/openwrt>)
-for the Redmi AC2100, with **both 2.4 GHz and 5 GHz Wi-Fi enabled by
-default after flashing**, so the router can be joined from a smartphone
+Builds the latest stable OpenWrt release (resolved at build time from
+<https://github.com/openwrt/openwrt>; see ADR-0003) for the Redmi AC2100,
+with **both 2.4 GHz and 5 GHz Wi-Fi enabled by default after flashing**,
+so the router can be joined from a smartphone
 immediately. See `GLOSSARY.md` for project terms and
 `docs/adr/0001-wifi-enabled-by-default.md` for why Wi-Fi is provisioned
 this way.
@@ -25,7 +26,7 @@ mix up their images.
 ```
 configs/redmi-ac2100.config   Build Seed (.config seed for this device)
 files/etc/uci-defaults/99-wifi  First-Boot Provisioning (enables Wi-Fi)
-scripts/build.sh              clone/pin + feeds + seed/overlay + defconfig [--build]
+scripts/build.sh              resolve latest stable + feeds + seed/overlay + defconfig [--build]
 openwrt/                      Build Tree (cloned by the script, git-ignored)
 ```
 
@@ -35,8 +36,9 @@ Prerequisites are the usual OpenWrt host tools (gcc/g++, make, git, perl,
 python3, rsync, unzip, gawk, etc. — see
 <https://openwrt.org/docs/guide-developer/toolchain/use-buildsystem>).
 
-Verify only (clones the pinned tag, installs feeds, copies seed + overlay,
-runs `make defconfig`, checks the device is selected; no compile):
+Verify only (resolves the latest stable tag — or switches an existing
+build tree to it — installs feeds, copies seed + overlay, runs
+`make defconfig`, checks the device is selected; no compile):
 
 ```sh
 scripts/build.sh
@@ -52,19 +54,21 @@ Images land in:
 
 ```
 openwrt/bin/targets/ramips/mt7621/
-  openwrt-25.12.7-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-sysupgrade.bin
-  openwrt-25.12.7-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-kernel1.bin
-  openwrt-25.12.7-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-rootfs0.bin
-  openwrt-25.12.7-ramips-mt7621-xiaomi_redmi-router-ac2100-initramfs-kernel.bin
+  openwrt-<resolved-version>-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-sysupgrade.bin
+  openwrt-<resolved-version>-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-kernel1.bin
+  openwrt-<resolved-version>-ramips-mt7621-xiaomi_redmi-router-ac2100-squashfs-rootfs0.bin
+  openwrt-<resolved-version>-ramips-mt7621-xiaomi_redmi-router-ac2100-initramfs-kernel.bin
 ```
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` (see `docs/adr/0002-ci-full-builds-manual-releases-opt-in.md`):
+`.github/workflows/build.yml` (see ADR-0002 and ADR-0003 in `docs/adr/`):
 
-- **Push to `main`** — verify only: clones the pinned tree, installs feeds,
-  expands the seed and checks the device selection (minutes, no compile).
-- **Manual dispatch** (*Actions → Build → Run workflow*) — full compile:
+- **Push to `main`** — verify only: resolves the latest stable tree, installs
+  feeds, expands the seed and checks the device selection (minutes, no compile).
+- **Manual dispatch** (*Actions → Build → Run workflow*) — full compile.
+  Leave **openwrt_ref** empty for the latest stable release, or set it
+  (e.g. `v25.12.7`) to pin that run to an exact version:
   downloads/ccache are cached between runs, a failed parallel build retries
   once serially (`make -j1 V=s`), and the four `.bin` images plus
   `sha256sums`/`config.buildinfo` are uploaded as an artifact
@@ -116,5 +120,12 @@ recovery, and UART serial (115200 8N1, 3.3 V).
 
 - More packages: add `CONFIG_PACKAGE_<name>=y` lines to
   `configs/redmi-ac2100.config`, then re-run `scripts/build.sh --build`.
-- Different OpenWrt version: change `OPENWRT_REF` in `scripts/build.sh`
-  (delete `openwrt/` first so it re-clones at the new ref).
+- OpenWrt version: by default the latest stable release is resolved
+  automatically (ADR-0003). To build an exact version instead — for
+  rollback or reproducibility — set the env var, e.g.
+  `OPENWRT_REF=v25.12.7 scripts/build.sh --build` (this also skips the
+  online resolution, so it works offline with an existing tree). If the
+  resolved ref differs from an existing build tree, the script switches
+  it automatically (`make clean`, preserving `dl/`); tracked
+  modifications in the tree abort the switch — commit/stash them or
+  delete `openwrt/` first.
