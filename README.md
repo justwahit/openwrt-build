@@ -58,6 +58,22 @@ openwrt/bin/targets/ramips/mt7621/
   openwrt-25.12.7-ramips-mt7621-xiaomi_redmi-router-ac2100-initramfs-kernel.bin
 ```
 
+## GitHub Actions
+
+`.github/workflows/build.yml` (see `docs/adr/0002-ci-full-builds-manual-releases-opt-in.md`):
+
+- **Push to `main`** — verify only: clones the pinned tree, installs feeds,
+  expands the seed and checks the device selection (minutes, no compile).
+- **Manual dispatch** (*Actions → Build → Run workflow*) — full compile:
+  downloads/ccache are cached between runs, a failed parallel build retries
+  once serially (`make -j1 V=s`), and the four `.bin` images plus
+  `sha256sums`/`config.buildinfo` are uploaded as an artifact
+  (`redmi-ac2100-firmware-<YYYYMMDD>-<short-sha>`, 7-day retention).
+  Tick **release** to also publish them as a permanent GitHub Release
+  tagged `build-<YYYYMMDD>-<short-sha>`.
+
+Dependabot opens weekly PRs to update the workflow's actions.
+
 ## First-boot Wi-Fi defaults
 
 On the first boot of a fresh image, `99-wifi` enables both radios with:

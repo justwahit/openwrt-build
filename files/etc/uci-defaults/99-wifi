@@ -14,9 +14,9 @@ apply_defaults() {
 	# 25.12 moved "disabled" from wifi-device to wifi-iface (and newer
 	# scripts use "start_disabled"); clear whichever form is present.
 	uci set "wireless.${radio}.disabled=0"
-	uci -q get "wireless.${radio}.start_disabled" >/dev/null && uci set "wireless.${radio}.start_disabled=0" || true
-	uci -q get "wireless.${iface}.disabled" >/dev/null && uci set "wireless.${iface}.disabled=0" || true
-	uci -q get "wireless.${iface}.start_disabled" >/dev/null && uci set "wireless.${iface}.start_disabled=0" || true
+	if uci -q get "wireless.${radio}.start_disabled" >/dev/null; then uci set "wireless.${radio}.start_disabled=0" || true; fi
+	if uci -q get "wireless.${iface}.disabled" >/dev/null; then uci set "wireless.${iface}.disabled=0" || true; fi
+	if uci -q get "wireless.${iface}.start_disabled" >/dev/null; then uci set "wireless.${iface}.start_disabled=0" || true; fi
 
 	uci set "wireless.${iface}.ssid=OpenWrt"
 	uci set "wireless.${iface}.encryption=psk2"

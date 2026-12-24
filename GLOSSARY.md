@@ -31,3 +31,15 @@ _Avoid_: upgrade file
 **Factory Images**:
 The split pair of images (`kernel1.bin` and `rootfs0.bin`) for installing OpenWrt over stock Xiaomi firmware; there is no single-image equivalent for this device.
 _Avoid_: factory.bin
+
+**CI Workflow**:
+The automated pipeline definition that produces a **Firmware Image** without a local machine, with a fast verification path on push and a full path on demand.
+_Avoid_: GitHub Actions (the generic feature), workflow
+
+**Build Run**:
+One execution of the full **CI Workflow** path that compiles a **Firmware Image**.
+_Avoid_: build, run (alone)
+
+**Firmware Release**:
+A durable published download of one specific **Firmware Image** from a **Build Run**, as opposed to a temporary build artifact that expires.
+_Avoid_: artifact, release build

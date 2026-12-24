@@ -7,12 +7,15 @@
 #                                `make defconfig` and verify the device
 #                                selection (stops before compiling)
 #   scripts/build.sh --build   additionally `make download` + `make world`
+#
+# Env: OPENWRT_WITH_CCACHE=1 enables ccache (host must provide the
+# ccache binary; used by CI). Default off for local builds.
 set -eu
 
 OPENWRT_URL="https://github.com/openwrt/openwrt.git"
 OPENWRT_REF="v25.12.7"
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD_TREE="$ROOT/openwrt"
 CONFIG_SEED="$ROOT/configs/redmi-ac2100.config"
 
@@ -54,6 +57,12 @@ cd "$BUILD_TREE"
 # 3. Device configuration seed + first-boot Wi-Fi overlay.
 echo "==> Installing config seed and files/ overlay"
 cp "$CONFIG_SEED" "$BUILD_TREE/.config"
+# Optional (CI): enable ccache inside the build tree (openwrt/.ccache, the
+# rules.mk default when CCACHE_DIR is empty) so actions/cache can persist
+# it. CCACHE is only visible with DEVEL. Requires the ccache binary.
+if [ "${OPENWRT_WITH_CCACHE:-}" = "1" ]; then
+	printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> "$BUILD_TREE/.config"
+fi
 mkdir -p "$BUILD_TREE/files"
 cp -a "$ROOT/files/." "$BUILD_TREE/files/"
 
