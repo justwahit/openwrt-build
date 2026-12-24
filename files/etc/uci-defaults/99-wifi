@@ -1,0 +1,45 @@
+#!/bin/sh
+# First-Boot Provisioning: enable both Wi-Fi radios (2.4 GHz and 5 GHz)
+# with documented defaults, so the router is reachable by smartphone
+# right after flashing. Runs once at first boot (uci-defaults semantics).
+#
+# Guard: an interface whose SSID has already been customised (anything
+# other than the upstream default "OpenWrt") is left untouched, so later
+# boots/upgrades never clobber user changes.
+
+apply_defaults() {
+	radio="$1"
+	iface="$2"
+
+	# 25.12 moved "disabled" from wifi-device to wifi-iface (and newer
+	# scripts use "start_disabled"); clear whichever form is present.
+	uci set "wireless.${radio}.disabled=0"
+	uci -q get "wireless.${radio}.start_disabled" >/dev/null && uci set "wireless.${radio}.start_disabled=0" || true
+	uci -q get "wireless.${iface}.disabled" >/dev/null && uci set "wireless.${iface}.disabled=0" || true
+	uci -q get "wireless.${iface}.start_disabled" >/dev/null && uci set "wireless.${iface}.start_disabled=0" || true
+
+	uci set "wireless.${iface}.ssid=OpenWrt"
+	uci set "wireless.${iface}.encryption=psk2"
+	uci set "wireless.${iface}.key=change-me-1234"
+}
+
+for radio in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p'); do
+	iface=""
+	for candidate in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-iface$/\1/p'); do
+		if [ "$(uci -q get "wireless.${candidate}.device")" = "$radio" ]; then
+			iface="$candidate"
+			break
+		fi
+	done
+	[ -n "$iface" ] || continue
+
+	ssid=$(uci -q get "wireless.${iface}.ssid" || true)
+	if [ -n "$ssid" ] && [ "$ssid" != "OpenWrt" ]; then
+		continue
+	fi
+
+	apply_defaults "$radio" "$iface"
+done
+
+uci -q commit wireless || true
+exit 0

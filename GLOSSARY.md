@@ -1,0 +1,33 @@
+# Redmi AC2100 OpenWrt Build
+
+A thin wrapper project that builds an OpenWrt firmware image for one router model, with Wi-Fi enabled on first boot.
+
+## Language
+
+**Build Seed**:
+The minimal committed device selection from which the full build configuration is generated for a single device.
+_Avoid_: .config, config file
+
+**Build Tree**:
+A cloned OpenWrt source tree produced by the build script, inside which the **Firmware Image** is compiled.
+_Avoid_: vendor tree, openwrt repo
+
+**Firmware Image**:
+The installable OpenWrt artifact built for the **Device Profile**, carrying the **Build Seed** configuration and any file overlay.
+_Avoid_: factory image, sysupgrade (unless the **Sysupgrade Image** is meant)
+
+**Device Profile**:
+The target, subtarget, and device selection identifying one router model: `ramips/mt7621` and `xiaomi_redmi-router-ac2100` here.
+_Avoid_: target (alone, when the device matters)
+
+**First-Boot Provisioning**:
+The one-time configuration applied at the first boot of a fresh **Firmware Image**, before the user customises the device.
+_Avoid_: default config, setup script
+
+**Sysupgrade Image**:
+A **Firmware Image** for upgrading a device already running OpenWrt.
+_Avoid_: upgrade file
+
+**Factory Images**:
+The split pair of images (`kernel1.bin` and `rootfs0.bin`) for installing OpenWrt over stock Xiaomi firmware; there is no single-image equivalent for this device.
+_Avoid_: factory.bin

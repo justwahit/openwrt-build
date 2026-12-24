@@ -1,0 +1,3 @@
+# Wi-Fi enabled by default via guarded First-Boot Provisioning
+
+Upstream OpenWrt ships Wi-Fi disabled, which leaves a freshly flashed Redmi AC2100 unreachable by smartphone until setup over Ethernet; we instead enable both radios at first boot through a guarded `files/etc/uci-defaults/99-wifi` script (SSID `OpenWrt`, WPA2-PSK, documented initial key) because a static `wireless` overlay is fragile across the 25.12 `disabled`-option move and an open network would expose the router to anyone in range. The guard (skip interfaces whose SSID is no longer the upstream default) keeps later boots and upgrades from clobbering user-customised Wi-Fi settings, at the cost of the initial key being publicly documented until the user changes it on first login.
