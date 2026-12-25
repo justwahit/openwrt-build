@@ -2,9 +2,15 @@ name: Build
 
 # Push to main: verify only (clone + feeds + defconfig check, minutes).
 # Manual dispatch: full firmware compile -> artifact, optionally a Release.
+# Schedule (daily): check for a newer stable OpenWrt; only when its
+# deterministic release tag (openwrt-vX.Y.Z) does not exist yet, build
+# and publish it (replacing all older releases). At the start of manual
+# and scheduled runs, old runs of this workflow are deleted first.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       openwrt_ref:
@@ -26,8 +32,123 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    name: Check for update / clean history
+    # Push runs skip this job entirely (verify path below).
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # actions: write deletes old workflow runs; contents: write is only
+    # for the heartbeat commit below. Both live in this short job only.
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      ref: ${{ steps.resolve.outputs.ref }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # persist-credentials stays enabled here so the heartbeat step can
+      # push its commit with the job token.
+      - name: Check out wrapper repo
+        uses: actions/checkout@v7
+
+      # Best-effort cosmetics: never fail the run over cleanup. Deletes
+      # completed runs of this workflow only, excluding the current run
+      # (a running run cannot be deleted anyway).
+      - name: Delete old workflow runs
+        continue-on-error: true
+        env:
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          ids=$(gh api --paginate "repos/$REPOSITORY/actions/workflows/build.yml/runs?per_page=100&status=completed" --jq '.workflow_runs[].id')
+          for id in $ids; do
+            if [ "$id" = "$RUN_ID" ]; then
+              continue
+            fi
+            echo "Deleting old run $id"
+            gh api -X DELETE "repos/$REPOSITORY/actions/runs/$id" || echo "::warning::Could not delete run $id"
+          done
+
+      - name: Resolve latest stable OpenWrt
+        id: resolve
+        run: |
+          ref=$(scripts/resolve-latest-stable.sh)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Latest stable OpenWrt"
+            echo ""
+            echo "$ref"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Manual dispatch always builds. Scheduled runs build only when no
+      # published release exists for the resolved version yet. Transient
+      # API errors (anything but 200/404) abort instead of rebuilding on
+      # a guess.
+      - name: Decide whether to build
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ steps.resolve.outputs.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch always builds."
+            exit 0
+          fi
+          http_code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/releases/tags/openwrt-$REF")
+          case "$http_code" in
+            200)
+              echo "Release openwrt-$REF already exists; nothing to build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "No release for openwrt-$REF yet."
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unexpected HTTP $http_code while checking release openwrt-$REF"
+              exit 1
+              ;;
+          esac
+
+      # GitHub silently disables schedules after 60 days without repo
+      # activity (scheduled runs themselves do not count). A heartbeat
+      # commit at most every ~50 days is our best-effort activity keep-
+      # alive; pushes by GITHUB_TOKEN do not trigger further runs.
+      - name: Schedule heartbeat if stale
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: |
+          file=.github/last-schedule-check
+          last_epoch=0
+          if [ -f "$file" ]; then
+            recorded=$(head -n 1 "$file" || true)
+            last_epoch=$(date -u -d "$recorded" +%s 2>/dev/null || echo 0)
+          fi
+          now=$(date -u +%s)
+          age=$((now - last_epoch))
+          if [ "$last_epoch" -gt 0 ] && [ "$age" -le 4320000 ]; then
+            echo "Schedule heartbeat is fresh; nothing to do."
+            exit 0
+          fi
+          printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$file"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$file"
+          git commit -m "chore: schedule heartbeat [skip ci]"
+          git push
+          echo "Schedule heartbeat updated (keeps the daily schedule from being auto-disabled after 60 quiet days)." >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: Build / verify
+    needs: check
+    # Push: check is skipped, build runs verify. Dispatch/schedule:
+    # build only when the check job decided there is work.
+    if: ${{ always() && (github.event_name == 'push' || needs.check.outputs.should_build == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -59,7 +180,7 @@ jobs:
           sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget ccache
 
       - name: Compute build metadata
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         id: meta
         run: |
           build_date=$(date -u +%Y%m%d)
@@ -77,11 +198,11 @@ jobs:
         if: github.event_name == 'push'
         run: ./scripts/build.sh
 
-      # Manual runs: same preparation first, so the caches below restore
-      # into an existing build tree (a pre-populated openwrt/ would block
-      # the clone inside build.sh).
-      - name: Prepare build tree (manual)
-        if: github.event_name == 'workflow_dispatch'
+      # Manual/scheduled runs: same preparation first, so the caches
+      # below restore into an existing build tree (a pre-populated
+      # openwrt/ would block the clone inside build.sh).
+      - name: Prepare build tree
+        if: github.event_name != 'push'
         env:
           OPENWRT_REF: ${{ inputs.openwrt_ref }}
         run: ./scripts/build.sh
@@ -89,7 +210,7 @@ jobs:
       # The resolved ref is whatever tag the prepared tree actually sits
       # on; derive cache keys and release text from it, never hard-code.
       - name: Resolve OpenWrt ref
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         id: upstream
         run: |
           ref=$(git -C openwrt describe --tags --exact-match HEAD)
@@ -101,25 +222,25 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache download directory
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         uses: actions/cache@v6
         with:
           path: openwrt/dl
-          key: ${{ runner.os }}-openwrt-dl-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
+          key: ${{ runner.os }}-openwrt-dl-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh', 'scripts/resolve-latest-stable.sh') }}
           restore-keys: |
             ${{ runner.os }}-openwrt-dl-${{ steps.upstream.outputs.ref }}-
 
       - name: Cache ccache
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         uses: actions/cache@v6
         with:
           path: openwrt/.ccache
-          key: ${{ runner.os }}-openwrt-ccache-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh') }}
+          key: ${{ runner.os }}-openwrt-ccache-${{ steps.upstream.outputs.ref }}-${{ hashFiles('configs/redmi-ac2100.config', 'scripts/build.sh', 'scripts/resolve-latest-stable.sh') }}
           restore-keys: |
             ${{ runner.os }}-openwrt-ccache-${{ steps.upstream.outputs.ref }}-
 
       - name: Full firmware build
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         env:
           OPENWRT_WITH_CCACHE: "1"
           OPENWRT_REF: ${{ inputs.openwrt_ref }}
@@ -131,7 +252,7 @@ jobs:
           make -C openwrt -j1 V=s world
 
       - name: Upload firmware artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.meta.outputs.artifact_name }}
@@ -146,11 +267,15 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+    # Manual: only when opted in at dispatch. Scheduled: always (it only
+    # reaches here when a new version was found and built).
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.release) || github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Download firmware artifact
         uses: actions/download-artifact@v8
@@ -158,18 +283,34 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
 
+      # Only the newest firmware stays published: delete every existing
+      # release (and its tag), then create the new one below. Runs only
+      # after a successful build, so a failed build never leaves the
+      # repository with no firmware. Failures here abort the release.
+      - name: Delete all existing releases
+        run: |
+          tags=$(gh release list --limit 1000 --json tagName -q '.[].tagName')
+          if [ -z "$tags" ]; then
+            echo "No existing releases to delete."
+            exit 0
+          fi
+          for tag in $tags; do
+            echo "Deleting old release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          done
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: build-${{ needs.build.outputs.build_date }}-${{ needs.build.outputs.short_sha }}
-          name: Redmi AC2100 OpenWrt build ${{ needs.build.outputs.build_date }} (${{ needs.build.outputs.short_sha }})
+          tag_name: openwrt-${{ needs.build.outputs.openwrt_ref }}
+          name: Redmi AC2100 OpenWrt ${{ needs.build.outputs.openwrt_ref }}
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
           files: |
             release-assets/*
           body: |
-            OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`).
+            OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`, built on ${{ needs.build.outputs.build_date }} from wrapper commit `${{ needs.build.outputs.short_sha }}`).
 
             Files:
             - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).

@@ -62,10 +62,16 @@ openwrt/bin/targets/ramips/mt7621/
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` (see ADR-0002 and ADR-0003 in `docs/adr/`):
+`.github/workflows/build.yml` (see ADR-0002…0004 in `docs/adr/`):
 
 - **Push to `main`** — verify only: resolves the latest stable tree, installs
   feeds, expands the seed and checks the device selection (minutes, no compile).
+- **Daily schedule (04:17 UTC)** — checks whether the latest stable OpenWrt
+  already has a published release tagged `openwrt-<version>`. If yes, does
+  nothing (beyond history cleanup/heartbeat below). If no, builds it and
+  publishes it as described under Manual dispatch — **the release job first
+  deletes every existing release (and its tag), so only the newest firmware
+  remains published**.
 - **Manual dispatch** (*Actions → Build → Run workflow*) — full compile.
   Leave **openwrt_ref** empty for the latest stable release, or set it
   (e.g. `v25.12.7`) to pin that run to an exact version:
@@ -73,8 +79,16 @@ openwrt/bin/targets/ramips/mt7621/
   once serially (`make -j1 V=s`), and the four `.bin` images plus
   `sha256sums`/`config.buildinfo` are uploaded as an artifact
   (`redmi-ac2100-firmware-<YYYYMMDD>-<short-sha>`, 7-day retention).
-  Tick **release** to also publish them as a permanent GitHub Release
-  tagged `build-<YYYYMMDD>-<short-sha>`.
+  Tick **release** to also publish them as the (single, newest) GitHub
+  Release tagged `openwrt-<version>` — after deleting all older releases.
+
+At the start of manual and scheduled runs, completed runs of this workflow
+other than the current one are deleted, so the Actions tab shows only the
+current run (old artifacts/logs go with them; published Releases are
+unaffected). GitHub auto-disables schedules after 60 days without
+repository activity; a heartbeat commit at most every ~50 days keeps this
+one alive on a best-effort basis — if it ever stops, re-enable with
+`gh workflow enable build.yml`.
 
 Dependabot opens weekly PRs to update the workflow's actions.
 

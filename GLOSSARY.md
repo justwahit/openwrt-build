@@ -33,7 +33,7 @@ The split pair of images (`kernel1.bin` and `rootfs0.bin`) for installing OpenWr
 _Avoid_: factory.bin
 
 **CI Workflow**:
-The automated pipeline definition that produces a **Firmware Image** without a local machine, with a fast verification path on push and a full path on demand.
+The automated pipeline definition that produces a **Firmware Image** without a local machine, with a fast verification path on push, a full path on demand, and a scheduled path that builds only when a newer **Latest Stable Release** exists.
 _Avoid_: GitHub Actions (the generic feature), workflow
 
 **Build Run**:
@@ -41,8 +41,8 @@ One execution of the full **CI Workflow** path that compiles a **Firmware Image*
 _Avoid_: build, run (alone)
 
 **Firmware Release**:
-A durable published download of one specific **Firmware Image** from a **Build Run**, as opposed to a temporary build artifact that expires.
-_Avoid_: artifact, release build
+The published download of the newest **Firmware Image** from a **Build Run**, tagged by its OpenWrt version; publishing a newer one deletes all older releases, so only the latest remains.
+_Avoid_: artifact, release build, release history
 
 **Latest Stable Release**:
 The newest stable upstream OpenWrt tag in existence when a build runs, resolved at build time rather than recorded in this repository.

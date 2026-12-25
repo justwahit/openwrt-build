@@ -18,19 +18,10 @@ set -eu
 
 OPENWRT_URL="https://github.com/openwrt/openwrt.git"
 
-# Newest stable tag (vX.Y.Z only; -rc tags excluded). Version sort is
-# mandatory: lexicographic sort would rank v25.12.7 above v25.12.10.
-resolve_latest_stable() {
-	git ls-remote --tags --refs "$OPENWRT_URL" \
-		| awk '{sub("^refs/tags/", "", $2); print $2}' \
-		| grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-		| LC_ALL=C sort -V \
-		| tail -n 1
-}
-
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD_TREE="$ROOT/openwrt"
 CONFIG_SEED="$ROOT/configs/redmi-ac2100.config"
+RESOLVER="$ROOT/scripts/resolve-latest-stable.sh"
 
 usage() {
 	echo "Usage: $0 [--build]" >&2
@@ -54,7 +45,10 @@ fi
 if [ -n "${OPENWRT_REF:-}" ]; then
 	echo "==> Using OPENWRT_REF override: $OPENWRT_REF"
 else
-	OPENWRT_REF=$(resolve_latest_stable)
+	if ! OPENWRT_REF=$("$RESOLVER"); then
+		echo "       check network access, or pin one: OPENWRT_REF=vX.Y.Z $0" >&2
+		exit 1
+	fi
 	if [ -z "$OPENWRT_REF" ]; then
 		echo "error: could not resolve latest stable OpenWrt release from $OPENWRT_URL" >&2
 		echo "       check network access, or pin one: OPENWRT_REF=vX.Y.Z $0" >&2
