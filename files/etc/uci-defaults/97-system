@@ -1,0 +1,58 @@
+#!/bin/sh
+# First-Boot Provisioning: system identity and timezone defaults.
+# Runs once at first boot (uci-defaults semantics) and is deleted on
+# success. Note: after a sysupgrade the new rootfs reinstalls this
+# script, so guards below keep user-customised values intact.
+#
+# - Hostname: mapped from board_name (xiaomi,redmi-router-ac2100 ->
+#   RedmiAC2100). Any other non-generic board_name derives a sanitised
+#   hostname by dropping the vendor prefix.
+# - Timezone: Asia/Jakarta (POSIX TZ WIB-7, matching LuCI zoneinfo).
+
+resolve_hostname() {
+	if [ -r /tmp/sysinfo/board_name ]; then
+		board=$(cat /tmp/sysinfo/board_name)
+	elif [ -f /lib/functions.sh ]; then
+		. /lib/functions.sh
+		board=$(board_name)
+	else
+		board=""
+	fi
+
+	case "$board" in
+		xiaomi,redmi-router-ac2100)
+			printf '%s\n' "RedmiAC2100"
+			;;
+		""|generic)
+			;;
+		*)
+			# Drop vendor prefix (before ',') and sanitise to RFC 1123
+			# hostname characters (alphanumerics and '-', max 63 chars).
+			raw="${board#*,}"
+			printf '%s' "$raw" | sed 's/[^A-Za-z0-9-]/-/g; s/--*/-/g' | cut -c1-63 | sed 's/^-//; s/-$//'
+			;;
+	esac
+}
+
+changed=0
+
+target_hostname=$(resolve_hostname)
+current_hostname=$(uci -q get system.@system[0].hostname || true)
+if [ -n "$target_hostname" ] && { [ -z "$current_hostname" ] || [ "$current_hostname" = "OpenWrt" ]; }; then
+	uci set "system.@system[0].hostname=$target_hostname"
+	changed=1
+fi
+
+current_zonename=$(uci -q get system.@system[0].zonename || true)
+current_timezone=$(uci -q get system.@system[0].timezone || true)
+if { [ -z "$current_zonename" ] || [ "$current_zonename" = "UTC" ]; } &&
+   { [ -z "$current_timezone" ] || [ "$current_timezone" = "GMT0" ] || [ "$current_timezone" = "UTC" ]; }; then
+	uci set "system.@system[0].zonename=Asia/Jakarta"
+	uci set "system.@system[0].timezone=WIB-7"
+	changed=1
+fi
+
+if [ "$changed" = "1" ]; then
+	uci -q commit system || true
+fi
+exit 0

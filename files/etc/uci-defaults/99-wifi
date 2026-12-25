@@ -1,7 +1,8 @@
 #!/bin/sh
 # First-Boot Provisioning: enable both Wi-Fi radios (2.4 GHz and 5 GHz)
-# with documented defaults, so the router is reachable by smartphone
-# right after flashing. Runs once at first boot (uci-defaults semantics).
+# with documented defaults (including country=US for regulatory domain),
+# so the router is reachable by smartphone right after flashing. Runs
+# once at first boot (uci-defaults semantics).
 #
 # Guard: an interface whose SSID has already been customised (anything
 # other than the upstream default "OpenWrt") is left untouched, so later
@@ -18,6 +19,7 @@ apply_defaults() {
 	if uci -q get "wireless.${iface}.disabled" >/dev/null; then uci set "wireless.${iface}.disabled=0" || true; fi
 	if uci -q get "wireless.${iface}.start_disabled" >/dev/null; then uci set "wireless.${iface}.start_disabled=0" || true; fi
 
+	uci set "wireless.${radio}.country=US"
 	uci set "wireless.${iface}.ssid=OpenWrt"
 	uci set "wireless.${iface}.encryption=psk2"
 	uci set "wireless.${iface}.key=change-me-1234"

@@ -331,4 +331,4 @@ jobs:
             - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).
             - `*-kernel1.bin` + `*-rootfs0.bin` — split Factory Images pair for installing over stock Xiaomi firmware (there is no single `factory.bin`; see the flashing notes in the README).
 
-            First-boot defaults: Wi-Fi SSID `OpenWrt` on both bands, WPA2-PSK key `change-me-1234` (**change the key on first login**); software flow offloading and packet steering (all CPUs) enabled.
+            First-boot defaults: hostname `RedmiAC2100` (mapped from `board_name`), timezone `Asia/Jakarta` (`WIB-7`), Wi-Fi SSID `OpenWrt` on both bands with country `US`, WPA2-PSK key `change-me-1234` (**change the key on first login**); software flow offloading and packet steering (all CPUs) enabled.

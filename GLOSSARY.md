@@ -1,6 +1,6 @@
 # Redmi AC2100 OpenWrt Build
 
-A thin wrapper project that builds an OpenWrt firmware image for one router model, with Wi-Fi enabled on first boot.
+A thin wrapper project that builds OpenWrt firmware images (currently targeting the Redmi AC2100), with Wi-Fi enabled on first boot.
 
 ## Language
 
@@ -17,7 +17,7 @@ The installable OpenWrt artifact built for the **Device Profile**, carrying the 
 _Avoid_: factory image, sysupgrade (unless the **Sysupgrade Image** is meant)
 
 **Device Profile**:
-The target, subtarget, and device selection identifying one router model: `ramips/mt7621` and `xiaomi_redmi-router-ac2100` here.
+The target, subtarget, and device selection identifying a router model (currently `ramips/mt7621` and `xiaomi_redmi-router-ac2100`).
 _Avoid_: target (alone, when the device matters)
 
 **First-Boot Provisioning**:

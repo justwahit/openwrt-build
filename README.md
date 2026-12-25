@@ -28,8 +28,9 @@ mix up their images.
 
 ```
 configs/redmi-ac2100.config   Build Seed (.config seed for this device)
+files/etc/uci-defaults/97-system   First-Boot Provisioning (hostname, timezone)
 files/etc/uci-defaults/98-network  First-Boot Provisioning (offloading/steering, IPv4-only)
-files/etc/uci-defaults/99-wifi  First-Boot Provisioning (enables Wi-Fi)
+files/etc/uci-defaults/99-wifi     First-Boot Provisioning (enables Wi-Fi, country=US)
 scripts/build.sh              resolve latest stable + feeds + seed/overlay + defconfig [--build]
 openwrt/                      Build Tree (cloned by the script, git-ignored)
 ```
@@ -103,11 +104,27 @@ Dependabot opens weekly PRs to update the workflow's actions.
 
 ## First-boot defaults
 
-On the first boot of a fresh image, `99-wifi` enables both radios with:
+On the first boot of a fresh image, `97-system` sets:
+
+- Hostname: `RedmiAC2100` for `xiaomi,redmi-router-ac2100` (derived from
+  `board_name` without its vendor prefix for any other non-generic
+  board added later, sanitised to `[A-Za-z0-9-]` and capped at 63
+  chars).
+- Timezone: `Asia/Jakarta` (`WIB-7`).
+
+`97-system` is guarded: it leaves a customised hostname intact (only
+replaces empty/`OpenWrt`), and only changes timezone when both
+`zonename` and `timezone` are still empty or upstream default
+(`UTC`/`GMT0`).
+
+`99-wifi` enables both radios with:
 
 - SSID: `OpenWrt` (same on 2.4 GHz and 5 GHz)
 - Security: WPA2-PSK (`psk2`), key `change-me-1234`
-- Country and channels: left on auto/default (set your own in LuCI)
+- Country: `US` on both radios (channels/htmode/txpower left on
+  auto/default — note that `US` limits 2.4 GHz to channels 1–11 and
+  enables UNII-1/UNII-3 on 5 GHz; verify this complies with your local
+  spectrum regulations, e.g. Indonesia when using `Asia/Jakarta`)
 
 > **Change the key on first login.** `change-me-1234` is documented here,
 > so anyone who reads this repo knows it until you change it. The script
@@ -133,7 +150,8 @@ defaults over a preserved configuration; reapply any LuCI changes
 after upgrading.
 
 To change the defaults before building, edit
-`files/etc/uci-defaults/99-wifi` and `files/etc/uci-defaults/98-network`.
+`files/etc/uci-defaults/97-system`, `files/etc/uci-defaults/98-network`,
+and `files/etc/uci-defaults/99-wifi`.
 
 ## Flashing
 
