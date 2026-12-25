@@ -47,3 +47,11 @@ _Avoid_: artifact, release build, release history
 **Latest Stable Release**:
 The newest stable upstream OpenWrt tag in existence when a build runs, resolved at build time rather than recorded in this repository.
 _Avoid_: pinned ref, branch HEAD, snapshot, latest (alone)
+
+**IPv4-only Firmware Image**:
+The default **Firmware Image** variant, with no IPv6 features active: the upstream IPv6 service packages are excluded at build time and config-generated IPv6 settings are removed by **First-Boot Provisioning**, while the kernel IPv6 stack remains in the image.
+_Avoid_: non-IPv6 build, IPv6-disabled firmware
+
+**IPv6-enabled Build Run**:
+A **Build Run** that keeps the upstream IPv6 default packages, selected per-build (workflow input or local env) against the IPv4-only default.
+_Avoid_: IPv6 build (alone)

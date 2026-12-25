@@ -1,0 +1,64 @@
+#!/bin/sh
+# First-Boot Provisioning: firmware network/firewall defaults, applied
+# on every build variant:
+# - Software flow offloading (firewall defaults; hardware offloading
+#   explicitly cleared, so this never becomes hardware offload)
+# - Packet steering "Enabled (all CPUs)" (network globals)
+#
+# IPv4-only images (no odhcpd shipped; see ADR-0005) additionally get
+# the IPv6 configuration generated upstream removed again: the ULA
+# prefix, per-interface ip6assign, and any DHCPv6 WAN interface. The
+# guard is the absence of odhcpd itself, so on IPv6-enabled images
+# this section is skipped and upstream IPv6 defaults stand.
+#
+# Runs once at first boot (uci-defaults semantics) and is deleted on
+# success. Note: after a sysupgrade the new rootfs reinstalls this
+# script, so it runs once more and re-asserts these defaults (which
+# also cleans IPv6 leftovers from a preserved IPv6-enabled config);
+# changes made in LuCI afterwards are left alone until the next
+# upgrade.
+
+# Software flow offloading only: flow_offloading=1 with
+# flow_offloading_hw unset is exactly what LuCI writes for its
+# "Software flow offloading" choice.
+uci set "firewall.@defaults[0].flow_offloading=1"
+uci -q delete "firewall.@defaults[0].flow_offloading_hw" || true
+
+# Packet steering lives in the (named, config_generate-created)
+# globals section; find it by type instead of assuming the name.
+globals=""
+for candidate in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=globals$/\1/p'); do
+	globals="$candidate"
+	break
+done
+if [ -z "$globals" ]; then
+	uci set "network.globals='globals'" || true
+	globals="globals"
+fi
+uci set "network.${globals}.packet_steering=2"
+
+if [ ! -x /usr/sbin/odhcpd ]; then
+	uci -q delete "network.${globals}.ula_prefix" || true
+
+	for section in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=interface$/\1/p'); do
+		if [ "$(uci -q get "network.${section}.proto")" = "dhcpv6" ]; then
+			uci -q delete "network.${section}" || true
+		else
+			uci -q delete "network.${section}.ip6assign" || true
+		fi
+	done
+
+	# A preserved config upgraded from an IPv6-enabled image may
+	# still carry RA/DHCPv6 dhcp options. Without odhcpd dnsmasq
+	# silently ignores them; delete them anyway for cleanliness.
+	for section in $(uci -q show dhcp | sed -n 's/^dhcp\.\([^.]*\)=dhcp$/\1/p'); do
+		uci -q delete "dhcp.${section}.dhcpv6" || true
+		uci -q delete "dhcp.${section}.ra" || true
+		uci -q delete "dhcp.${section}.ra_management" || true
+	done
+fi
+
+uci -q commit firewall || true
+uci -q commit network || true
+uci -q commit dhcp || true
+exit 0

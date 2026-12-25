@@ -4,9 +4,12 @@ Builds the latest stable OpenWrt release (resolved at build time from
 <https://github.com/openwrt/openwrt>; see ADR-0003) for the Redmi AC2100,
 with **both 2.4 GHz and 5 GHz Wi-Fi enabled by default after flashing**,
 so the router can be joined from a smartphone
-immediately. See `GLOSSARY.md` for project terms and
+immediately. Firmware is **IPv4-only by default** (no IPv6 services;
+see ADR-0005) with software flow offloading and packet steering
+enabled. See `GLOSSARY.md` for project terms,
 `docs/adr/0001-wifi-enabled-by-default.md` for why Wi-Fi is provisioned
-this way.
+this way, and `docs/adr/0005-ipv4-only-default-and-offloading-defaults.md`
+for the IPv4-only/offloading defaults.
 
 ## Device
 
@@ -25,6 +28,7 @@ mix up their images.
 
 ```
 configs/redmi-ac2100.config   Build Seed (.config seed for this device)
+files/etc/uci-defaults/98-network  First-Boot Provisioning (offloading/steering, IPv4-only)
 files/etc/uci-defaults/99-wifi  First-Boot Provisioning (enables Wi-Fi)
 scripts/build.sh              resolve latest stable + feeds + seed/overlay + defconfig [--build]
 openwrt/                      Build Tree (cloned by the script, git-ignored)
@@ -62,10 +66,11 @@ openwrt/bin/targets/ramips/mt7621/
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` (see ADR-0002…0004 in `docs/adr/`):
+`.github/workflows/build.yml` (see ADR-0002…0005 in `docs/adr/`):
 
 - **Push to `main`** — verify only: resolves the latest stable tree, installs
-  feeds, expands the seed and checks the device selection (minutes, no compile).
+  feeds, expands the seed and checks the device selection, LuCI, and the
+  (default IPv4-only) package variant (minutes, no compile).
 - **Daily schedule (04:17 UTC)** — checks whether the latest stable OpenWrt
   already has a published release tagged `openwrt-<version>`. If yes, does
   nothing (beyond history cleanup/heartbeat below). If no, builds it and
@@ -79,8 +84,12 @@ openwrt/bin/targets/ramips/mt7621/
   once serially (`make -j1 V=s`), and the four `.bin` images plus
   `sha256sums`/`config.buildinfo` are uploaded as an artifact
   (`redmi-ac2100-firmware-<YYYYMMDD>-<short-sha>`, 7-day retention).
-  Tick **release** to also publish them as the (single, newest) GitHub
-  Release tagged `openwrt-<version>` — after deleting all older releases.
+  Leave **enable_ipv6** unchecked (default) for an IPv4-only image — see
+  ADR-0005; that is also what the daily schedule builds. Tick it only to
+  keep the upstream IPv6 services for that run. Tick **release** to also
+  publish them as the (single, newest) GitHub Release tagged
+  `openwrt-<version>` — after deleting all older releases; the release
+  body records which variant was built.
 
 At the start of manual and scheduled runs, completed runs of this workflow
 other than the current one are deleted, so the Actions tab shows only the
@@ -92,7 +101,7 @@ one alive on a best-effort basis — if it ever stops, re-enable with
 
 Dependabot opens weekly PRs to update the workflow's actions.
 
-## First-boot Wi-Fi defaults
+## First-boot defaults
 
 On the first boot of a fresh image, `99-wifi` enables both radios with:
 
@@ -105,7 +114,23 @@ On the first boot of a fresh image, `99-wifi` enables both radios with:
 > is guarded: it skips any interface whose SSID you have already changed,
 > so reboots/upgrades will not overwrite your customised settings.
 
-To change the defaults before building, edit `files/etc/uci-defaults/99-wifi`.
+`98-network` additionally applies, on every variant:
+
+- Software flow offloading (`flow_offloading`, hardware offload off) —
+  note this is not fully compatible with QoS/SQM; disable it in LuCI if
+  you use those.
+- Packet steering: **Enabled (all CPUs)**.
+- On IPv4-only images only: removes the IPv6 settings generated at
+  first boot (ULA prefix, `ip6assign`, DHCPv6 WAN interface), since the
+  IPv6 service packages are not shipped (kernel IPv6 remains; ADR-0005).
+
+Like `99-wifi`, `98-network` runs once at first boot — and once more
+after a sysupgrade (the new rootfs reinstalls it), re-asserting these
+defaults over a preserved configuration; reapply any LuCI changes
+after upgrading.
+
+To change the defaults before building, edit
+`files/etc/uci-defaults/99-wifi` and `files/etc/uci-defaults/98-network`.
 
 ## Flashing
 
@@ -134,6 +159,9 @@ recovery, and UART serial (115200 8N1, 3.3 V).
 
 - More packages: add `CONFIG_PACKAGE_<name>=y` lines to
   `configs/redmi-ac2100.config`, then re-run `scripts/build.sh --build`.
+- IPv6: builds are IPv4-only by default (ADR-0005). To keep the upstream
+  IPv6 services instead, build with `OPENWRT_WITH_IPV6=1 scripts/build.sh --build`
+  (CI equivalent: tick **enable_ipv6** on manual dispatch).
 - OpenWrt version: by default the latest stable release is resolved
   automatically (ADR-0003). To build an exact version instead — for
   rollback or reproducibility — set the env var, e.g.

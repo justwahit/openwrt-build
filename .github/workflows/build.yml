@@ -18,6 +18,11 @@ on:
         type: string
         default: ""
         required: false
+      enable_ipv6:
+        description: "Enable IPv6 (unchecked = IPv4-only default; see ADR-0005)"
+        type: boolean
+        default: false
+        required: false
       release:
         description: "Create a GitHub Release with the firmware files"
         type: boolean
@@ -205,6 +210,7 @@ jobs:
         if: github.event_name != 'push'
         env:
           OPENWRT_REF: ${{ inputs.openwrt_ref }}
+          OPENWRT_WITH_IPV6: ${{ inputs.enable_ipv6 && '1' || '' }}
         run: ./scripts/build.sh
 
       # The resolved ref is whatever tag the prepared tree actually sits
@@ -219,6 +225,8 @@ jobs:
             echo "### OpenWrt ref"
             echo ""
             echo "$ref"
+            echo ""
+            echo "Variant: ${{ inputs.enable_ipv6 && 'IPv6-enabled' || 'IPv4-only (default)' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache download directory
@@ -244,6 +252,7 @@ jobs:
         env:
           OPENWRT_WITH_CCACHE: "1"
           OPENWRT_REF: ${{ inputs.openwrt_ref }}
+          OPENWRT_WITH_IPV6: ${{ inputs.enable_ipv6 && '1' || '' }}
         run: |
           if ./scripts/build.sh --build; then
             exit 0
@@ -316,8 +325,10 @@ jobs:
           body: |
             OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`, built on ${{ needs.build.outputs.build_date }} from wrapper commit `${{ needs.build.outputs.short_sha }}`).
 
+            Variant: `${{ inputs.enable_ipv6 && 'IPv6-enabled' || 'IPv4-only (default)' }}` — IPv4-only images ship no IPv6 services (odhcp6c/odhcpd excluded at build time, generated IPv6 config removed at first boot; the kernel IPv6 stack remains). Enable IPv6 per build via the `enable_ipv6` workflow input.
+
             Files:
             - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).
             - `*-kernel1.bin` + `*-rootfs0.bin` — split Factory Images pair for installing over stock Xiaomi firmware (there is no single `factory.bin`; see the flashing notes in the README).
 
-            First-boot Wi-Fi defaults: SSID `OpenWrt` on both bands, WPA2-PSK key `change-me-1234`. **Change the key on first login.**
+            First-boot defaults: Wi-Fi SSID `OpenWrt` on both bands, WPA2-PSK key `change-me-1234` (**change the key on first login**); software flow offloading and packet steering (all CPUs) enabled.
