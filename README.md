@@ -113,10 +113,14 @@ On the first boot of a fresh image, `97-system` sets:
   chars).
 - Timezone: `Asia/Jakarta` (`WIB-7`).
 
-`97-system` is guarded: it leaves a customised hostname intact (only
-replaces empty/`OpenWrt`), and only changes timezone when both
-`zonename` and `timezone` are still empty or upstream default
-(`UTC`/`GMT0`).
+`97-system` is guarded by a one-time marker (`/etc/.openwrt-build/system-provisioned`,
+kept across sysupgrade by `files/lib/upgrade/keep.d/openwrt-build`), so
+subsequent upgrades never overwrite system settings — even if you reset
+hostname back to `OpenWrt` or timezone back to `UTC`/`GMT0`. When
+upgrading from older firmware without the marker yet, fallback guards
+leave a customised hostname intact (only replaces empty/`OpenWrt`), and
+only change timezone when both `zonename` and `timezone` are still empty
+or upstream default (`UTC`/`GMT0`).
 
 `99-wifi` enables both radios with:
 
@@ -144,7 +148,10 @@ replaces empty/`OpenWrt`), and only changes timezone when both
   - Software flow offloading (`flow_offloading=1`, hardware offload
     cleared) — note this is not fully compatible with QoS/SQM; disable
     it in LuCI if you use those.
-  - Packet steering: **Enabled (all CPUs)** (`packet_steering=2`).
+  - Packet steering: **Enabled (all CPUs)** (`packet_steering=2`;
+    promotes empty or the upstream MT7621 default `1` set by
+    `01_enable_packet_steering`, while leaving an explicit `0` intact
+    on markerless upgrades).
 - On IPv4-only images (always run, including after sysupgrade): removes
   the IPv6 settings generated at first boot or preserved from an
   IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,

@@ -62,7 +62,11 @@ if [ ! -f "$NETWORK_MARKER" ]; then
 	if [ -n "$globals" ]; then
 		cur_ps=$(uci -q get "network.${globals}.packet_steering" || true)
 	fi
-	if [ -z "$cur_ps" ]; then
+	# On ramips/mt7621, upstream 01_enable_packet_steering runs before
+	# this script and sets packet_steering=1. Promote empty or upstream
+	# default (1) to 2 (all CPUs), while leaving an explicit 0 (disabled)
+	# untouched on upgrades from older markerless firmware.
+	if [ -z "$cur_ps" ] || [ "$cur_ps" = "1" ]; then
 		if [ -z "$globals" ]; then
 			uci set "network.globals='globals'" || true
 			globals="globals"

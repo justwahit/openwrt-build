@@ -23,10 +23,8 @@ apply_defaults() {
 	radio="$1"
 	iface="$2"
 
-	# 25.12 moved "disabled" from wifi-device to wifi-iface (and newer
-	# scripts use "start_disabled"); clear whichever form is present.
-	uci set "wireless.${radio}.disabled=0"
-	if uci -q get "wireless.${radio}.start_disabled" >/dev/null; then uci set "wireless.${radio}.start_disabled=0" || true; fi
+	# OpenWrt 25.12 mac80211.uc sets "disabled" on wifi-iface (not
+	# wifi-device); clear disabled/start_disabled on wifi-iface only.
 	if uci -q get "wireless.${iface}.disabled" >/dev/null; then uci set "wireless.${iface}.disabled=0" || true; fi
 	if uci -q get "wireless.${iface}.start_disabled" >/dev/null; then uci set "wireless.${iface}.start_disabled=0" || true; fi
 
@@ -70,7 +68,29 @@ is_fresh_default() {
 	return 0
 }
 
-saw_radio=0
+count_phys() {
+	count=0
+	for phy in /sys/class/ieee80211/phy*; do
+		[ -e "$phy" ] || continue
+		count=$((count + 1))
+	done
+	printf '%s\n' "$count"
+}
+
+count_wifi_devices() {
+	uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p' | wc -l | tr -d ' '
+}
+
+phy_count=$(count_phys)
+wifi_dev_count=$(count_wifi_devices)
+if [ "$phy_count" -eq 0 ] || [ "$wifi_dev_count" -lt "$phy_count" ]; then
+	if [ -x /sbin/wifi ]; then
+		/sbin/wifi config >/dev/null 2>&1 || true
+		phy_count=$(count_phys)
+		wifi_dev_count=$(count_wifi_devices)
+	fi
+fi
+
 changed=0
 for radio in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p'); do
 	iface=""
@@ -81,7 +101,6 @@ for radio in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device
 		fi
 	done
 	[ -n "$iface" ] || continue
-	saw_radio=1
 
 	if ! is_fresh_default "$radio" "$iface"; then
 		continue
@@ -94,8 +113,13 @@ done
 if [ "$changed" = "1" ]; then
 	uci -q commit wireless || true
 fi
-if [ "$saw_radio" = "1" ]; then
-	mkdir -p "$MARKER_DIR"
-	: > "$WIFI_MARKER"
+# Wait until all present ieee80211 PHYs have a corresponding wifi-device
+# section before recording the marker. Returning non-zero keeps this
+# script in /etc/uci-defaults/ so OpenWrt retries on the next boot if
+# a radio driver or firmware was still loading during kmodloader.
+if [ "$phy_count" -eq 0 ] || [ "$wifi_dev_count" -lt "$phy_count" ]; then
+	exit 1
 fi
+mkdir -p "$MARKER_DIR"
+: > "$WIFI_MARKER"
 exit 0

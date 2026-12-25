@@ -110,6 +110,7 @@ fi
 if [ "${OPENWRT_WITH_IPV6:-}" != "1" ]; then
 	printf '# CONFIG_PACKAGE_odhcp6c is not set\n# CONFIG_PACKAGE_odhcpd-ipv6only is not set\n' >> "$BUILD_TREE/.config"
 fi
+rm -rf "$BUILD_TREE/files"
 mkdir -p "$BUILD_TREE/files"
 cp -a "$ROOT/files/." "$BUILD_TREE/files/"
 

@@ -2,12 +2,23 @@
 # First-Boot Provisioning: system identity and timezone defaults.
 # Runs once at first boot (uci-defaults semantics) and is deleted on
 # success. Note: after a sysupgrade the new rootfs reinstalls this
-# script, so guards below keep user-customised values intact.
+# script, so a one-time marker (/etc/.openwrt-build/system-provisioned,
+# preserved via /lib/upgrade/keep.d/openwrt-build) keeps user-customised
+# values intact — even if reset back to OpenWrt / UTC / GMT0. When
+# upgrading from older firmware without the marker yet, fallback field
+# guards leave customised values intact.
 #
 # - Hostname: mapped from board_name (xiaomi,redmi-router-ac2100 ->
 #   RedmiAC2100). Any other non-generic board_name derives a sanitised
 #   hostname by dropping the vendor prefix.
 # - Timezone: Asia/Jakarta (POSIX TZ WIB-7, matching LuCI zoneinfo).
+
+MARKER_DIR="/etc/.openwrt-build"
+SYSTEM_MARKER="$MARKER_DIR/system-provisioned"
+
+if [ -f "$SYSTEM_MARKER" ]; then
+	exit 0
+fi
 
 resolve_hostname() {
 	if [ -r /tmp/sysinfo/board_name ]; then
@@ -55,4 +66,6 @@ fi
 if [ "$changed" = "1" ]; then
 	uci -q commit system || true
 fi
+mkdir -p "$MARKER_DIR"
+: > "$SYSTEM_MARKER"
 exit 0
