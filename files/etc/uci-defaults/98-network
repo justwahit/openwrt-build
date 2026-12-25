@@ -7,9 +7,12 @@
 #
 # IPv4-only images (no odhcpd shipped; see ADR-0005) additionally get
 # the IPv6 configuration generated upstream removed again: the ULA
-# prefix, per-interface ip6assign, and any DHCPv6 WAN interface. The
-# guard is the absence of odhcpd itself, so on IPv6-enabled images
-# this section is skipped and upstream IPv6 defaults stand.
+# prefix, per-interface ip6assign, any DHCPv6 WAN interface, and any
+# RA/DHCPv6/NDP dhcp options. AAAA answers are also filtered in
+# dnsmasq, so clients using the router as resolver get IPv4 only
+# (DoH/alternate resolvers bypass this). The guard is the absence of
+# odhcpd itself, so on IPv6-enabled images this section is skipped
+# and upstream IPv6 defaults stand.
 #
 # Runs once at first boot (uci-defaults semantics) and is deleted on
 # success. Note: after a sysupgrade the new rootfs reinstalls this
@@ -49,13 +52,21 @@ if [ ! -x /usr/sbin/odhcpd ]; then
 	done
 
 	# A preserved config upgraded from an IPv6-enabled image may
-	# still carry RA/DHCPv6 dhcp options. Without odhcpd dnsmasq
-	# silently ignores them; delete them anyway for cleanliness.
+	# still carry RA/DHCPv6/NDP dhcp options. Without odhcpd dnsmasq
+	# silently ignores them; delete ra/dhcpv6/ra_management anyway
+	# (deletion is the canonical "disabled"), and force ndp to
+	# disabled so a preserved relay/hybrid NDP-proxy setting cannot
+	# revive if odhcpd is installed later.
 	for section in $(uci -q show dhcp | sed -n 's/^dhcp\.\([^.]*\)=dhcp$/\1/p'); do
 		uci -q delete "dhcp.${section}.dhcpv6" || true
 		uci -q delete "dhcp.${section}.ra" || true
 		uci -q delete "dhcp.${section}.ra_management" || true
+		uci set "dhcp.${section}.ndp=disabled"
 	done
+
+	# Filter AAAA replies so LAN clients resolve IPv4-only even if
+	# an upstream resolver would return AAAA records.
+	uci set "dhcp.@dnsmasq[0].filter_aaaa=1"
 fi
 
 uci -q commit firewall || true

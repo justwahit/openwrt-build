@@ -121,8 +121,11 @@ On the first boot of a fresh image, `99-wifi` enables both radios with:
   you use those.
 - Packet steering: **Enabled (all CPUs)**.
 - On IPv4-only images only: removes the IPv6 settings generated at
-  first boot (ULA prefix, `ip6assign`, DHCPv6 WAN interface), since the
-  IPv6 service packages are not shipped (kernel IPv6 remains; ADR-0005).
+  first boot (ULA prefix, `ip6assign`, DHCPv6 WAN interface, RA/DHCPv6
+  options; forces `ndp=disabled`), since the IPv6 service packages are
+  not shipped (kernel IPv6 remains; ADR-0005). AAAA replies are also
+  filtered in dnsmasq, so clients using the router as resolver get
+  IPv4 only (DoH/alternate resolvers bypass this).
 
 Like `99-wifi`, `98-network` runs once at first boot — and once more
 after a sysupgrade (the new rootfs reinstalls it), re-asserting these
