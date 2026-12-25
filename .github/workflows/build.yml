@@ -288,15 +288,19 @@ jobs:
       # after a successful build, so a failed build never leaves the
       # repository with no firmware. Failures here abort the release.
       - name: Delete all existing releases
+        env:
+          REPOSITORY: ${{ github.repository }}
+        # No checkout in this job, so gh cannot infer the repo from a git
+        # remote ("not a git repository"); --repo makes it explicit.
         run: |
-          tags=$(gh release list --limit 1000 --json tagName -q '.[].tagName')
+          tags=$(gh release list --repo "$REPOSITORY" --limit 1000 --json tagName -q '.[].tagName')
           if [ -z "$tags" ]; then
             echo "No existing releases to delete."
             exit 0
           fi
           for tag in $tags; do
             echo "Deleting old release $tag"
-            gh release delete "$tag" --yes --cleanup-tag
+            gh release delete "$tag" --repo "$REPOSITORY" --yes --cleanup-tag
           done
 
       - name: Create GitHub Release
