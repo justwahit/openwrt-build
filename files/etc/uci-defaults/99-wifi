@@ -4,9 +4,20 @@
 # so the router is reachable by smartphone right after flashing. Runs
 # once at first boot (uci-defaults semantics).
 #
-# Guard: an interface whose SSID has already been customised (anything
-# other than the upstream default "OpenWrt") is left untouched, so later
-# boots/upgrades never clobber user changes.
+# Guard: tracked by a one-time marker (/etc/.openwrt-build/wifi-provisioned,
+# preserved across sysupgrade via /lib/upgrade/keep.d/openwrt-build) so
+# subsequent upgrades never touch Wi-Fi settings — even if the user kept
+# SSID "OpenWrt", changed only the key/encryption/country, or disabled a
+# radio. When upgrading from older firmware without the marker yet, a
+# fallback field-guard only provisions interfaces that still match fresh
+# upstream mac80211.uc defaults.
+
+MARKER_DIR="/etc/.openwrt-build"
+WIFI_MARKER="$MARKER_DIR/wifi-provisioned"
+
+if [ -f "$WIFI_MARKER" ]; then
+	exit 0
+fi
 
 apply_defaults() {
 	radio="$1"
@@ -25,6 +36,42 @@ apply_defaults() {
 	uci set "wireless.${iface}.key=change-me-1234"
 }
 
+is_fresh_default() {
+	radio="$1"
+	iface="$2"
+
+	band=$(uci -q get "wireless.${radio}.band" || true)
+	ssid=$(uci -q get "wireless.${iface}.ssid" || true)
+	encryption=$(uci -q get "wireless.${iface}.encryption" || true)
+	key=$(uci -q get "wireless.${iface}.key" || true)
+	country=$(uci -q get "wireless.${radio}.country" || true)
+
+	if [ -n "$ssid" ] && [ "$ssid" != "OpenWrt" ]; then
+		return 1
+	fi
+	if [ -n "$key" ]; then
+		return 1
+	fi
+	if [ "$band" = "6g" ]; then
+		if [ -n "$encryption" ] && [ "$encryption" != "none" ] && [ "$encryption" != "owe" ]; then
+			return 1
+		fi
+		if [ -n "$country" ] && [ "$country" != "00" ]; then
+			return 1
+		fi
+	else
+		if [ -n "$encryption" ] && [ "$encryption" != "none" ]; then
+			return 1
+		fi
+		if [ -n "$country" ]; then
+			return 1
+		fi
+	fi
+	return 0
+}
+
+saw_radio=0
+changed=0
 for radio in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device$/\1/p'); do
 	iface=""
 	for candidate in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-iface$/\1/p'); do
@@ -34,14 +81,21 @@ for radio in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-device
 		fi
 	done
 	[ -n "$iface" ] || continue
+	saw_radio=1
 
-	ssid=$(uci -q get "wireless.${iface}.ssid" || true)
-	if [ -n "$ssid" ] && [ "$ssid" != "OpenWrt" ]; then
+	if ! is_fresh_default "$radio" "$iface"; then
 		continue
 	fi
 
 	apply_defaults "$radio" "$iface"
+	changed=1
 done
 
-uci -q commit wireless || true
+if [ "$changed" = "1" ]; then
+	uci -q commit wireless || true
+fi
+if [ "$saw_radio" = "1" ]; then
+	mkdir -p "$MARKER_DIR"
+	: > "$WIFI_MARKER"
+fi
 exit 0

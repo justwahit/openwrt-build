@@ -21,7 +21,7 @@ The target, subtarget, and device selection identifying a router model (currentl
 _Avoid_: target (alone, when the device matters)
 
 **First-Boot Provisioning**:
-The one-time configuration applied at the first boot of a fresh **Firmware Image**, before the user customises the device.
+The default configuration applied on the first boot of a fresh **Firmware Image** (or after a factory reset). Because OpenWrt re-executes provisioning scripts on the first boot after a **Sysupgrade Image** upgrade as well, user-customisable defaults are guarded so preserved settings stay intact across upgrades, while variant-enforcing IPv4-only cleanup always runs.
 _Avoid_: default config, setup script
 
 **Sysupgrade Image**:

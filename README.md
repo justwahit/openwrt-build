@@ -31,6 +31,7 @@ configs/redmi-ac2100.config   Build Seed (.config seed for this device)
 files/etc/uci-defaults/97-system   First-Boot Provisioning (hostname, timezone)
 files/etc/uci-defaults/98-network  First-Boot Provisioning (offloading/steering, IPv4-only)
 files/etc/uci-defaults/99-wifi     First-Boot Provisioning (enables Wi-Fi, country=US)
+files/lib/upgrade/keep.d/openwrt-build  Preserves provisioning markers across sysupgrade
 scripts/build.sh              resolve latest stable + feeds + seed/overlay + defconfig [--build]
 openwrt/                      Build Tree (cloned by the script, git-ignored)
 ```
@@ -127,27 +128,37 @@ replaces empty/`OpenWrt`), and only changes timezone when both
   spectrum regulations, e.g. Indonesia when using `Asia/Jakarta`)
 
 > **Change the key on first login.** `change-me-1234` is documented here,
-> so anyone who reads this repo knows it until you change it. The script
-> is guarded: it skips any interface whose SSID you have already changed,
-> so reboots/upgrades will not overwrite your customised settings.
+> so anyone who reads this repo knows it until you change it. A one-time
+> marker (`/etc/.openwrt-build/wifi-provisioned`, kept across sysupgrade
+> by `files/lib/upgrade/keep.d/openwrt-build`) ensures upgrades never
+> touch Wi-Fi again — even if you keep SSID `OpenWrt` and only change
+> the key, encryption, country, or disabled state. When upgrading from
+> older firmware without the marker yet, a fallback guard skips any
+> interface that no longer matches fresh upstream defaults.
 
-`98-network` additionally applies, on every variant:
+`98-network` additionally applies:
 
-- Software flow offloading (`flow_offloading`, hardware offload off) —
-  note this is not fully compatible with QoS/SQM; disable it in LuCI if
-  you use those.
-- Packet steering: **Enabled (all CPUs)**.
-- On IPv4-only images only: removes the IPv6 settings generated at
-  first boot (ULA prefix, `ip6assign`, DHCPv6 WAN interface, RA/DHCPv6
-  options; forces `ndp=disabled`), since the IPv6 service packages are
-  not shipped (kernel IPv6 remains; ADR-0005). AAAA replies are also
-  filtered in dnsmasq, so clients using the router as resolver get
-  IPv4 only (DoH/alternate resolvers bypass this).
-
-Like `99-wifi`, `98-network` runs once at first boot — and once more
-after a sysupgrade (the new rootfs reinstalls it), re-asserting these
-defaults over a preserved configuration; reapply any LuCI changes
-after upgrading.
+- On first boot / factory reset only (guarded by
+  `/etc/.openwrt-build/network-provisioned`, with a fallback guard for
+  older firmware without a marker):
+  - Software flow offloading (`flow_offloading=1`, hardware offload
+    cleared) — note this is not fully compatible with QoS/SQM; disable
+    it in LuCI if you use those.
+  - Packet steering: **Enabled (all CPUs)** (`packet_steering=2`).
+- On IPv4-only images (always run, including after sysupgrade): removes
+  the IPv6 settings generated at first boot or preserved from an
+  IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,
+  RA/DHCPv6 options; forces `ndp=disabled`), since the IPv6 service
+  packages are not shipped (kernel IPv6 remains; ADR-0005). AAAA
+  replies are also filtered in dnsmasq (`filter_aaaa=1`), so clients
+  using the router as resolver get IPv4 only (DoH/alternate resolvers
+  bypass this).
+- On IPv6-enabled images when transitioning from IPv4-only (tracked in
+  `/etc/.openwrt-build/ip-variant`, or no marker yet with
+  `filter_aaaa=1`): restores `filter_aaaa=0` and deletes `ndp=disabled`
+  to match upstream OpenWrt defaults so IPv6 works properly. Subsequent
+  IPv6-enabled upgrades leave user-customised `filter_aaaa`/`ndp`
+  untouched.
 
 To change the defaults before building, edit
 `files/etc/uci-defaults/97-system`, `files/etc/uci-defaults/98-network`,

@@ -1,0 +1,4 @@
+# Provisioning markers written by files/etc/uci-defaults/* so sysupgrade
+# can distinguish a fresh install (or factory reset) from an upgrade with
+# preserved settings, and detect IPv4-only -> IPv6-enabled transitions.
+/etc/.openwrt-build
