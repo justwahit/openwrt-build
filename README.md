@@ -150,10 +150,11 @@ or upstream default (`UTC`/`GMT0`).
     promotes empty or the upstream MT7621 default `1` set by
     `01_enable_packet_steering`, while leaving an explicit `0` intact
     on markerless upgrades).
-  - Flow offloading is **not** enabled: fresh installs keep the
-    upstream default (options unset; ADR-0006). Installs already
-    carrying `flow_offloading=1` keep it across sysupgrade until it
-    is disabled in LuCI or the device is factory-reset.
+  - Hardware flow offloading is enabled by default on fresh installs
+    and factory resets (`flow_offloading=1` and
+    `flow_offloading_hw=1`; ADR-0006). Markerless upgrades with both
+    options unset receive the same default; explicit `0` or `1`
+    choices are preserved. Once marked, LuCI changes survive sysupgrade.
 - On IPv4-only images (always run, including after sysupgrade): removes
   the IPv6 settings generated at first boot or preserved from an
   IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,

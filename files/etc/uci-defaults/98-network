@@ -5,10 +5,13 @@
 # reset; tracked via /etc/.openwrt-build/network-provisioned,
 # preserved across sysupgrade via /lib/upgrade/keep.d/openwrt-build):
 # - Packet steering "Enabled (all CPUs)" (network globals)
+# - Hardware flow offloading (firewall defaults)
 #
 # When upgrading from an older firmware that had no marker yet, a
 # fallback field-guard leaves packet steering alone if it is
-# already configured.
+# already configured. The same fallback enables hardware flow
+# offloading only when both flow_offloading and flow_offloading_hw
+# are unset; explicit 0 or 1 values remain untouched.
 #
 # IPv4-only images (no odhcpd shipped; see ADR-0005) always remove the
 # IPv6 configuration generated upstream or left over from an IPv6-enabled
@@ -130,6 +133,33 @@ if [ ! -f "$NETWORK_MARKER" ]; then
 		fi
 		uci set "network.${globals}.packet_steering=2"
 		net_changed=1
+	fi
+
+	# Hardware flow offloading is the new project default. It requires
+	# flow_offloading=1 for the offload backend and flow_offloading_hw=1
+	# for MT7621 PPE/HNAT. Only act when both values are unset, so explicit
+	# disablement or an existing software/hardware choice survives an
+	# older, markerless firmware upgrade.
+	firewall_defaults=""
+	for candidate in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=defaults$/\1/p'); do
+		firewall_defaults="$candidate"
+		break
+	done
+	cur_flow_offloading=""
+	cur_flow_offloading_hw=""
+	if [ -n "$firewall_defaults" ]; then
+		cur_flow_offloading=$(uci -q get "firewall.${firewall_defaults}.flow_offloading" || true)
+		cur_flow_offloading_hw=$(uci -q get "firewall.${firewall_defaults}.flow_offloading_hw" || true)
+	fi
+	if [ -z "$cur_flow_offloading" ] && [ -z "$cur_flow_offloading_hw" ]; then
+		if [ -z "$firewall_defaults" ]; then
+			firewall_defaults=$(uci add firewall defaults) || true
+		fi
+		if [ -n "$firewall_defaults" ]; then
+			uci set "firewall.${firewall_defaults}.flow_offloading=1"
+			uci set "firewall.${firewall_defaults}.flow_offloading_hw=1"
+			fw_changed=1
+		fi
 	fi
 
 	mkdir -p "$MARKER_DIR"
