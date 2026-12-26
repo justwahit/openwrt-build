@@ -155,9 +155,13 @@ or upstream default (`UTC`/`GMT0`).
 - On IPv4-only images (always run, including after sysupgrade): removes
   the IPv6 settings generated at first boot or preserved from an
   IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,
-  RA/DHCPv6 options, the default IPv6 firewall rules and the `wan6`
-  zone membership; forces `ndp=disabled`), since the IPv6 service
-  packages are not shipped (kernel IPv6 remains; ADR-0005). AAAA
+  RA/DHCPv6 options, the DHCP DUID, the `odhcpd` section, static IPv6
+  routes/addresses, the default IPv6 firewall rules and the `wan6`
+  zone membership, the uhttpd IPv6 listeners; forces `ndp=disabled`),
+  since the IPv6 service packages are not shipped (kernel IPv6
+  remains; ADR-0005). IPv6 forwarding is also forced off
+  (`net.ipv6.conf.{all,default}.forwarding=0` in `/etc/sysctl.conf`)
+  and PPPoE interfaces get `ipv6=0`. AAAA
   replies are also filtered in dnsmasq (`filter_aaaa=1`), so clients
   using the router as resolver get IPv4 only (DoH/alternate resolvers
   bypass this).
@@ -165,8 +169,11 @@ or upstream default (`UTC`/`GMT0`).
   `/etc/.openwrt-build/ip-variant`, or no marker yet with
   `filter_aaaa=1`): restores `filter_aaaa=0`, deletes `ndp=disabled`,
   recreates the default IPv6 firewall rules and the `wan6` zone
-  membership to match upstream OpenWrt defaults so IPv6 works
-  properly. Subsequent IPv6-enabled upgrades leave user-customised `filter_aaaa`/`ndp`
+  membership, re-adds the uhttpd IPv6 listeners, drops the IPv6
+  forwarding lines from `/etc/sysctl.conf` again and deletes the
+  forced PPPoE/6rd opt-outs (the DHCP DUID and `odhcpd` section
+  regenerate via upstream uci-defaults) to match upstream OpenWrt
+  defaults so IPv6 works properly. Subsequent IPv6-enabled upgrades leave user-customised `filter_aaaa`/`ndp`
   untouched.
 
 To change the defaults before building, edit

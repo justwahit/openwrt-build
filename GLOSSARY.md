@@ -49,7 +49,7 @@ The newest stable upstream OpenWrt tag in existence when a build runs, resolved 
 _Avoid_: pinned ref, branch HEAD, snapshot, latest (alone)
 
 **IPv4-only Firmware Image**:
-The default **Firmware Image** variant, with no IPv6 features active: the upstream IPv6 service packages are excluded at build time, config-generated IPv6 settings and the default IPv6 firewall rules are removed by **First-Boot Provisioning** (and restored when an image preserving that config is upgraded to an **IPv6-enabled Build Run**), while the kernel IPv6 stack remains in the image.
+The default **Firmware Image** variant, with no IPv6-specific service, feature or configuration active: the upstream IPv6 service packages are excluded at build time, config-generated IPv6 settings and the default IPv6 firewall rules are removed by **First-Boot Provisioning** (and restored when an image preserving that config is upgraded to an **IPv6-enabled Build Run**), while the kernel IPv6 stack and the built-in IPv6 capability of essential dual-stack components remain in the image.
 _Avoid_: non-IPv6 build, IPv6-disabled firmware
 
 **IPv6-enabled Build Run**:

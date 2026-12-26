@@ -14,18 +14,25 @@
 #
 # IPv4-only images (no odhcpd shipped; see ADR-0005) always remove the
 # IPv6 configuration generated upstream or left over from an IPv6-enabled
-# image: the ULA prefix, per-interface ip6assign, any DHCPv6 WAN
-# interface, any RA/DHCPv6/NDP dhcp options (forcing ndp=disabled), the
-# default IPv6 firewall rules (explicit family=ipv6) and the wan6
-# membership of the wan firewall zone, and enable dnsmasq AAAA filtering.
+# image: the ULA prefix, per-interface ip6assign/static IPv6 addresses,
+# any DHCPv6 WAN interface, any RA/DHCPv6/NDP dhcp options (forcing
+# ndp=disabled), the DHCP DUID, the odhcpd dhcp section, static IPv6
+# routes/rules, PPPoE IPv6 auto-enabling, the default IPv6 firewall
+# rules (explicit family=ipv6) and the wan6 membership of the wan
+# firewall zone, and enable dnsmasq AAAA filtering. It also removes
+# the IPv6 listeners from the shipped uhttpd config and forces IPv6
+# forwarding off via /etc/sysctl.conf (see sysctl_ipv6_forwarding).
 # (disable_ipv6 is unsupported by fw4 and intentionally not used.)
 #
 # On IPv6-enabled images, when transitioning from IPv4-only (recorded in
 # /etc/.openwrt-build/ip-variant, or no marker yet with filter_aaaa=1),
 # filter_aaaa is restored to OpenWrt's default (0), ndp=disabled is
-# deleted, the default IPv6 firewall rules and the wan6 zone membership
-# are restored, so IPv6 works properly. Subsequent IPv6-enabled upgrades
-# leave user-customised filter_aaaa/ndp untouched.
+# deleted, the default IPv6 firewall rules and the wan6 zone membership,
+# the uhttpd IPv6 listeners and PPPoE IPv6 defaults are restored, and
+# the IPv6 forwarding lines are dropped from /etc/sysctl.conf, so IPv6
+# works properly. The DHCP DUID and odhcpd section need no restore:
+# uci-defaults 14_*/15_* regenerate them. Subsequent IPv6-enabled
+# upgrades leave user-customised filter_aaaa/ndp untouched.
 #
 # Runs once at first boot (uci-defaults semantics) and is deleted on
 # success. After a sysupgrade the new rootfs reinstalls this script, so
@@ -38,7 +45,9 @@ VARIANT_MARKER="$MARKER_DIR/ip-variant"
 fw_changed=0
 net_changed=0
 dhcp_changed=0
+uhttpd_changed=0
 wan_zone=""
+SYSCTL_CONF="/etc/sysctl.conf"
 
 # Firewall zones are anonymous in the shipped config; find the wan zone
 # by its name option instead of assuming a section index.
@@ -61,11 +70,49 @@ firewall_rule_named() {
 	return 1
 }
 
+# Delete every section of a type, rescanning from the top after each
+# deletion (anonymous section indices renumber on delete).
+delete_sections_of_type() {
+	guard=0
+	while [ "$guard" -lt 64 ]; do
+		guard=$((guard + 1))
+		s=$(uci -q show "$1" | sed -n "s/^$1\.\([^.]*\)=$2$/\1/p" | head -n 1)
+		[ -z "$s" ] && break
+		uci -q delete "$1.${s}" || true
+	done
+}
+
+# IPv6 forwarding is enabled by sysctl.d/10-default.conf; the sysctl
+# init (START=11) applies sysctl.d first and /etc/sysctl.conf last,
+# so forcing it off needs =0 lines in the user file. $1=0 forces off;
+# $1=restore drops the lines again (upstream default applies).
+sysctl_ipv6_forwarding() {
+	: >> "$SYSCTL_CONF" || return
+	sed -i \
+		-e '/^net\.ipv6\.conf\.all\.forwarding=/d' \
+		-e '/^net\.ipv6\.conf\.default\.forwarding=/d' \
+		"$SYSCTL_CONF" || true
+	if [ "$1" = "0" ]; then
+		printf '%s\n' \
+			'net.ipv6.conf.all.forwarding=0' \
+			'net.ipv6.conf.default.forwarding=0' \
+			>> "$SYSCTL_CONF" || true
+	fi
+}
+
 # Packet steering lives in the (named, config_generate-created)
 # globals section; find it by type instead of assuming the name.
 globals=""
 for candidate in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=globals$/\1/p'); do
 	globals="$candidate"
+	break
+done
+
+# Same for the uhttpd server section (named "main" in the shipped
+# config, but do not assume it).
+uhttpd_section=""
+for candidate in $(uci -q show uhttpd | sed -n 's/^uhttpd\.\([^.]*\)=uhttpd$/\1/p'); do
+	uhttpd_section="$candidate"
 	break
 done
 
@@ -107,15 +154,39 @@ fi
 if [ ! -x /usr/sbin/odhcpd ]; then
 	if [ -n "$globals" ]; then
 		uci -q delete "network.${globals}.ula_prefix" || true
+		# Dead without odhcp6c; 14_network-generate-duid regenerates
+		# a missing DUID on IPv6-enabled images, so no restore here.
+		uci -q delete "network.${globals}.dhcp_default_duid" || true
 	fi
 
 	for section in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=interface$/\1/p'); do
-		if [ "$(uci -q get "network.${section}.proto")" = "dhcpv6" ]; then
+		proto=$(uci -q get "network.${section}.proto" || true)
+		if [ "$proto" = "dhcpv6" ]; then
 			uci -q delete "network.${section}" || true
 		else
+			# Static IPv6 addressing would be configured by the
+			# netifd static proto that ships regardless of
+			# variant; remove it (custom values are not restored
+			# on transition, see ADR-0005).
 			uci -q delete "network.${section}.ip6assign" || true
+			uci -q delete "network.${section}.ip6addr" || true
+			uci -q delete "network.${section}.ip6gw" || true
+			uci -q delete "network.${section}.ip6prefix" || true
+			# ppp.sh auto-enables IPv6CP on PPPoE unless ipv6=0;
+			# DHCPv4 may offer 6rd, whose handler does not ship.
+			if [ "$proto" = "pppoe" ]; then
+				uci set "network.${section}.ipv6=0"
+			fi
+			if [ "$proto" = "dhcp" ]; then
+				uci set "network.${section}.iface6rd=0"
+			fi
 		fi
 	done
+
+	# Static IPv6 routes/rules preserved from an IPv6-enabled image
+	# would likewise be configured by netifd; delete the sections.
+	delete_sections_of_type network route6
+	delete_sections_of_type network rule6
 
 	# A preserved config upgraded from an IPv6-enabled image may
 	# still carry RA/DHCPv6/NDP dhcp options. Without odhcpd dnsmasq
@@ -127,8 +198,15 @@ if [ ! -x /usr/sbin/odhcpd ]; then
 		uci -q delete "dhcp.${section}.dhcpv6" || true
 		uci -q delete "dhcp.${section}.ra" || true
 		uci -q delete "dhcp.${section}.ra_management" || true
+		uci -q delete "dhcp.${section}.ra_slaac" || true
+		uci -q delete "dhcp.${section}.ra_flags" || true
 		uci set "dhcp.${section}.ndp=disabled"
 	done
+
+	# The odhcpd section (and its lease/pio settings) is dead
+	# without the odhcpd binary; 15_odhcpd recreates it on
+	# IPv6-enabled images, so no restore here.
+	delete_sections_of_type dhcp odhcpd
 
 	# Filter AAAA replies so LAN clients resolve IPv4-only even if
 	# an upstream resolver would return AAAA records.
@@ -167,6 +245,27 @@ if [ ! -x /usr/sbin/odhcpd ]; then
 			;;
 		esac
 	fi
+
+	# The shipped uhttpd config listens on the IPv6 wildcard
+	# ([::]:80/443) in addition to IPv4; on an IPv4-only image
+	# only the IPv4 listeners should remain (LuCI is reached
+	# over IPv4). Restored on transition to IPv6-enabled.
+	if [ -n "$uhttpd_section" ]; then
+		for entry in $(uci -q get "uhttpd.${uhttpd_section}.listen_http" || true); do
+			if [ "$entry" = '[::]:80' ]; then
+				uci -q del_list "uhttpd.${uhttpd_section}.listen_http=[::]:80" || true
+				uhttpd_changed=1
+			fi
+		done
+		for entry in $(uci -q get "uhttpd.${uhttpd_section}.listen_https" || true); do
+			if [ "$entry" = '[::]:443' ]; then
+				uci -q del_list "uhttpd.${uhttpd_section}.listen_https=[::]:443" || true
+				uhttpd_changed=1
+			fi
+		done
+	fi
+
+	sysctl_ipv6_forwarding 0
 
 	mkdir -p "$MARKER_DIR"
 	printf '%s\n' "ipv4-only" > "$VARIANT_MARKER"
@@ -254,6 +353,44 @@ else
 				;;
 			esac
 		fi
+
+		# Restore the uhttpd IPv6 listeners removed on IPv4-only
+		# images (only when missing), drop the IPv6 forwarding
+		# lines from /etc/sysctl.conf again, and delete the
+		# PPPoE/6rd IPv6 opt-outs forced on IPv4-only images
+		# (unset is the upstream auto default for both).
+		if [ -n "$uhttpd_section" ]; then
+			uhttpd_has_v6=0
+			for entry in $(uci -q get "uhttpd.${uhttpd_section}.listen_http" || true); do
+				[ "$entry" = '[::]:80' ] && uhttpd_has_v6=1
+			done
+			if [ "$uhttpd_has_v6" = "0" ]; then
+				uci add_list "uhttpd.${uhttpd_section}.listen_http=[::]:80" || true
+				uhttpd_changed=1
+			fi
+			uhttpd_has_v6=0
+			for entry in $(uci -q get "uhttpd.${uhttpd_section}.listen_https" || true); do
+				[ "$entry" = '[::]:443' ] && uhttpd_has_v6=1
+			done
+			if [ "$uhttpd_has_v6" = "0" ]; then
+				uci add_list "uhttpd.${uhttpd_section}.listen_https=[::]:443" || true
+				uhttpd_changed=1
+			fi
+		fi
+
+		sysctl_ipv6_forwarding restore
+
+		for section in $(uci -q show network | sed -n 's/^network\.\([^.]*\)=interface$/\1/p'); do
+			proto=$(uci -q get "network.${section}.proto" || true)
+			if [ "$proto" = "pppoe" ] && [ "$(uci -q get "network.${section}.ipv6" || true)" = "0" ]; then
+				uci -q delete "network.${section}.ipv6" || true
+				net_changed=1
+			fi
+			if [ "$proto" = "dhcp" ] && [ "$(uci -q get "network.${section}.iface6rd" || true)" = "0" ]; then
+				uci -q delete "network.${section}.iface6rd" || true
+				net_changed=1
+			fi
+		done
 	fi
 
 	mkdir -p "$MARKER_DIR"
@@ -263,4 +400,5 @@ fi
 [ "$fw_changed" = "1" ] && { uci -q commit firewall || true; }
 [ "$net_changed" = "1" ] && { uci -q commit network || true; }
 [ "$dhcp_changed" = "1" ] && { uci -q commit dhcp || true; }
+[ "$uhttpd_changed" = "1" ] && { uci -q commit uhttpd || true; }
 exit 0
