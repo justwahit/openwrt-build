@@ -24,6 +24,7 @@ resolve_hostname() {
 	if [ -r /tmp/sysinfo/board_name ]; then
 		board=$(cat /tmp/sysinfo/board_name)
 	elif [ -f /lib/functions.sh ]; then
+		# shellcheck source=/dev/null
 		. /lib/functions.sh
 		board=$(board_name)
 	else

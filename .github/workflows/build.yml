@@ -67,15 +67,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        run: |
-          ids=$(gh api --paginate "repos/$REPOSITORY/actions/workflows/build.yml/runs?per_page=100&status=completed" --jq '.workflow_runs[].id')
-          for id in $ids; do
-            if [ "$id" = "$RUN_ID" ]; then
-              continue
-            fi
-            echo "Deleting old run $id"
-            gh api -X DELETE "repos/$REPOSITORY/actions/runs/$id" || echo "::warning::Could not delete run $id"
-          done
+        run: ./scripts/schedule-maintenance.sh cleanup
 
       - name: Resolve latest stable OpenWrt
         id: resolve
@@ -121,6 +113,16 @@ jobs:
               ;;
           esac
 
+      # A manual build may intentionally replace the newest release, but
+      # must not replace an existing ref with the opposite IPv4/IPv6 variant.
+      - name: Check release variant
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.openwrt_ref || steps.resolve.outputs.ref }}
+          VARIANT: ${{ inputs.enable_ipv6 && 'ipv6' || 'ipv4' }}
+        run: ./scripts/check-release-variant.sh "openwrt-$REF" "$VARIANT"
+
       # GitHub silently disables schedules after 60 days without repo
       # activity (scheduled runs themselves do not count). A heartbeat
       # commit at most every ~50 days is our best-effort activity keep-
@@ -129,19 +131,11 @@ jobs:
         if: github.event_name == 'schedule'
         continue-on-error: true
         run: |
-          file=.github/last-schedule-check
-          last_epoch=0
-          if [ -f "$file" ]; then
-            recorded=$(head -n 1 "$file" || true)
-            last_epoch=$(date -u -d "$recorded" +%s 2>/dev/null || echo 0)
-          fi
-          now=$(date -u +%s)
-          age=$((now - last_epoch))
-          if [ "$last_epoch" -gt 0 ] && [ "$age" -le 4320000 ]; then
-            echo "Schedule heartbeat is fresh; nothing to do."
+          ./scripts/schedule-maintenance.sh heartbeat
+          if git diff --quiet -- .github/last-schedule-check; then
+            echo "Schedule heartbeat is already fresh."
             exit 0
           fi
-          printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$file"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$file"
@@ -173,6 +167,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Run shell tests
+        if: github.event_name == 'push'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/*.sh tests/*.sh files/etc/uci-defaults/*
+          tests/run-tests.sh
+
       # Guaranteed free disk on the runner is only ~14 GB; drop the large
       # preinstalled toolchains before the OpenWrt build tree grows.
       - name: Free disk space
@@ -203,11 +205,15 @@ jobs:
         run: |
           build_date=$(date -u +%Y%m%d)
           short_sha=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)
+          variant=ipv4
+          if [ "$IPV6_ENABLED" = "true" ]; then
+            variant=ipv6
+          fi
           {
             echo "build_date=$build_date"
             echo "short_sha=$short_sha"
             echo "ipv6_enabled=$IPV6_ENABLED"
-            echo "artifact_name=redmi-ac2100-firmware-$build_date-$short_sha"
+            echo "artifact_name=redmi-ac2100-firmware-$build_date-$short_sha-$variant"
           } >> "$GITHUB_OUTPUT"
 
       # Push runs stop here: resolve the latest stable release (or reuse
@@ -306,43 +312,65 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
 
-      # Only the newest firmware stays published: delete every existing
-      # release (and its tag), then create the new one below. Runs only
-      # after a successful build, so a failed build never leaves the
-      # repository with no firmware. Failures here abort the release.
-      - name: Delete all existing releases
-        env:
-          REPOSITORY: ${{ github.repository }}
-        # No checkout in this job, so gh cannot infer the repo from a git
-        # remote ("not a git repository"); --repo makes it explicit.
-        run: |
-          tags=$(gh release list --repo "$REPOSITORY" --limit 1000 --json tagName -q '.[].tagName')
-          if [ -z "$tags" ]; then
-            echo "No existing releases to delete."
-            exit 0
-          fi
-          for tag in $tags; do
-            echo "Deleting old release $tag"
-            gh release delete "$tag" --repo "$REPOSITORY" --yes --cleanup-tag
-          done
+      - name: Validate firmware assets
+        run: ./scripts/validate-release-assets.sh release-assets
 
-      - name: Create GitHub Release
+      # Stage a draft first so a failed upload cannot destroy the last
+      # known-good firmware Release.
+      - name: Create draft GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: openwrt-${{ needs.build.outputs.openwrt_ref }}
-          name: Redmi AC2100 OpenWrt ${{ needs.build.outputs.openwrt_ref }}
-          draft: false
+          tag_name: openwrt-${{ needs.build.outputs.openwrt_ref }}-draft-${{ github.run_id }}
+          name: Draft Redmi AC2100 OpenWrt ${{ needs.build.outputs.openwrt_ref }}
+          draft: true
           prerelease: false
           fail_on_unmatched_files: true
           files: |
             release-assets/*
           body: |
-            OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`, built on ${{ needs.build.outputs.build_date }} from wrapper commit `${{ needs.build.outputs.short_sha }}`).
+            Staged firmware for the Xiaomi Redmi Router AC2100.
 
-            Variant: `${{ needs.build.outputs.ipv6_enabled == 'true' && 'IPv6-enabled' || 'IPv4-only (default)' }}` — IPv4-only images ship no IPv6 services (odhcp6c/odhcpd excluded at build time, generated IPv6 config and default IPv6 firewall rules removed at first boot; the kernel IPv6 stack remains). Enable IPv6 per build via the `enable_ipv6` workflow input.
+            OpenWrt: `${{ needs.build.outputs.openwrt_ref }}`
+            Variant: `${{ needs.build.outputs.ipv6_enabled == 'true' && 'IPv6-enabled' || 'IPv4-only (default)' }}`
+            Built from wrapper commit: `${{ needs.build.outputs.short_sha }}`
 
-            Files:
-            - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).
-            - `*-kernel1.bin` + `*-rootfs0.bin` — split Factory Images pair for installing over stock Xiaomi firmware (there is no single `factory.bin`; see the flashing notes in the README).
+      # Only delete existing public Releases after the draft and every
+      # required asset have been staged successfully.
+      - name: Delete existing GitHub Releases
+        env:
+          REPOSITORY: ${{ github.repository }}
+          DRAFT_TAG: openwrt-${{ needs.build.outputs.openwrt_ref }}-draft-${{ github.run_id }}
+        run: |
+          tags=$(gh release list --repo "$REPOSITORY" --limit 1000 --json tagName -q '.[].tagName')
+          for tag in $tags; do
+            if [ "$tag" = "$DRAFT_TAG" ]; then
+              continue
+            fi
+            echo "Deleting old release $tag"
+            gh release delete "$tag" --repo "$REPOSITORY" --yes --cleanup-tag
+          done
 
-            First-boot defaults: hostname `RedmiAC2100` (mapped from `board_name`), timezone `Asia/Jakarta` (`WIB-7`), Wi-Fi SSID `OpenWrt` on both bands with country `US`, WPA2-PSK key `change-me-1234` (**change the key on first login**); packet steering (all CPUs) enabled; hardware flow offloading enabled (`flow_offloading=1`, `flow_offloading_hw=1`).
+      - name: Publish staged GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DRAFT_TAG: openwrt-${{ needs.build.outputs.openwrt_ref }}-draft-${{ github.run_id }}
+          FINAL_TAG: openwrt-${{ needs.build.outputs.openwrt_ref }}
+        run: |
+          body_file=$(mktemp)
+          cat >"$body_file" <<'EOF'
+          OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`, built on ${{ needs.build.outputs.build_date }} from wrapper commit `${{ needs.build.outputs.short_sha }}`).
+
+          Variant: `${{ needs.build.outputs.ipv6_enabled == 'true' && 'IPv6-enabled' || 'IPv4-only (default)' }}` — IPv4-only images ship no IPv6 services (odhcp6c/odhcpd excluded at build time, generated IPv6 config and default IPv6 firewall rules removed at first boot; the kernel IPv6 stack remains). Enable IPv6 per build via the `enable_ipv6` workflow input.
+
+          Files:
+          - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).
+          - `*-kernel1.bin` + `*-rootfs0.bin` — split Factory Images pair for installing over stock Xiaomi firmware (there is no single `factory.bin`; see the flashing notes in the README).
+
+          First-boot defaults: hostname `RedmiAC2100` (mapped from `board_name`), timezone `Asia/Jakarta` (`WIB-7`), Wi-Fi SSID `OpenWrt` on both bands with country `US`, WPA2-PSK key `change-me-1234` (**change the key on first login**); packet steering (all CPUs) enabled; hardware flow offloading enabled (`flow_offloading=1`, `flow_offloading_hw=1`).
+          EOF
+          gh release edit "$DRAFT_TAG" --repo "$REPOSITORY" \
+            --tag-name "$FINAL_TAG" \
+            --title "Redmi AC2100 OpenWrt ${{ needs.build.outputs.openwrt_ref }}" \
+            --draft=false \
+            --notes-file "$body_file"

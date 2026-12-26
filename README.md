@@ -77,16 +77,19 @@ openwrt/bin/targets/ramips/mt7621/
 - **Daily schedule (04:17 UTC)** — checks whether the latest stable OpenWrt
   already has a published release tagged `openwrt-<version>`. If yes, does
   nothing (beyond history cleanup/heartbeat below). If no, builds it and
-  publishes it as described under Manual dispatch — **the release job first
-  deletes every existing release (and its tag), so only the newest firmware
-  remains published**.
+  publishes it as described under Manual dispatch — **the release job stages
+  and validates a draft first, then deletes every existing public release
+  (and its tag) and promotes the draft, so only the newest firmware remains
+  published**.
 - **Manual dispatch** (*Actions → Build → Run workflow*) — full compile.
   Leave **openwrt_ref** empty for the latest stable release, or set it
   (e.g. `v25.12.7`) to pin that run to an exact version:
   downloads/ccache are cached between runs, a failed parallel build retries
   once serially (`make -j1 V=s`), and the four `.bin` images plus
   `sha256sums`/`config.buildinfo` are uploaded as an artifact
-  (`redmi-ac2100-firmware-<YYYYMMDD>-<short-sha>`, 7-day retention).
+  (`redmi-ac2100-firmware-<YYYYMMDD>-<short-sha>-<ipv4|ipv6>`,
+  7-day retention). Manual Release publication refuses to replace an
+  existing Release for the same OpenWrt tag with the opposite variant.
   Leave **enable_ipv6** unchecked (default) for an IPv4-only image — see
   ADR-0005; that is also what the daily schedule builds. Tick it only to
   keep the upstream IPv6 services for that run. Tick **release** to also
