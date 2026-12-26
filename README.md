@@ -5,11 +5,12 @@ Builds the latest stable OpenWrt release (resolved at build time from
 with **both 2.4 GHz and 5 GHz Wi-Fi enabled by default after flashing**,
 so the router can be joined from a smartphone
 immediately. Firmware is **IPv4-only by default** (no IPv6 services;
-see ADR-0005) with software flow offloading and packet steering
-enabled. See `GLOSSARY.md` for project terms,
-`docs/adr/0001-wifi-enabled-by-default.md` for why Wi-Fi is provisioned
-this way, and `docs/adr/0005-ipv4-only-default-and-offloading-defaults.md`
-for the IPv4-only/offloading defaults.
+see ADR-0005) with packet steering enabled on all CPUs and no flow
+offloading enabled by default (see ADR-0006). See `GLOSSARY.md` for
+project terms, `docs/adr/0001-wifi-enabled-by-default.md` for why Wi-Fi
+is provisioned this way, and
+`docs/adr/0005-ipv4-only-default-and-offloading-defaults.md` for the
+IPv4-only default.
 
 ## Device
 
@@ -29,7 +30,7 @@ mix up their images.
 ```
 configs/redmi-ac2100.config   Build Seed (.config seed for this device)
 files/etc/uci-defaults/97-system   First-Boot Provisioning (hostname, timezone)
-files/etc/uci-defaults/98-network  First-Boot Provisioning (offloading/steering, IPv4-only)
+files/etc/uci-defaults/98-network  First-Boot Provisioning (steering, IPv4-only)
 files/etc/uci-defaults/99-wifi     First-Boot Provisioning (enables Wi-Fi, country=US)
 files/lib/upgrade/keep.d/openwrt-build  Preserves provisioning markers across sysupgrade
 scripts/build.sh              resolve latest stable + feeds + seed/overlay + defconfig [--build]
@@ -145,13 +146,14 @@ or upstream default (`UTC`/`GMT0`).
 - On first boot / factory reset only (guarded by
   `/etc/.openwrt-build/network-provisioned`, with a fallback guard for
   older firmware without a marker):
-  - Software flow offloading (`flow_offloading=1`, hardware offload
-    cleared) — note this is not fully compatible with QoS/SQM; disable
-    it in LuCI if you use those.
   - Packet steering: **Enabled (all CPUs)** (`packet_steering=2`;
     promotes empty or the upstream MT7621 default `1` set by
     `01_enable_packet_steering`, while leaving an explicit `0` intact
     on markerless upgrades).
+  - Flow offloading is **not** enabled: fresh installs keep the
+    upstream default (options unset; ADR-0006). Installs already
+    carrying `flow_offloading=1` keep it across sysupgrade until it
+    is disabled in LuCI or the device is factory-reset.
 - On IPv4-only images (always run, including after sysupgrade): removes
   the IPv6 settings generated at first boot or preserved from an
   IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,

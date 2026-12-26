@@ -1,16 +1,14 @@
 #!/bin/sh
 # First-Boot Provisioning: firmware network/firewall defaults.
 #
-# Offloading and packet steering (applied once per fresh install or
-# factory reset; tracked via /etc/.openwrt-build/network-provisioned,
+# Packet steering (applied once per fresh install or factory
+# reset; tracked via /etc/.openwrt-build/network-provisioned,
 # preserved across sysupgrade via /lib/upgrade/keep.d/openwrt-build):
-# - Software flow offloading (firewall defaults; hardware offloading
-#   explicitly cleared, so this never becomes hardware offload)
 # - Packet steering "Enabled (all CPUs)" (network globals)
 #
 # When upgrading from an older firmware that had no marker yet, a
-# fallback field-guard leaves flow offloading and packet steering alone
-# if either is already configured.
+# fallback field-guard leaves packet steering alone if it is
+# already configured.
 #
 # IPv4-only images (no odhcpd shipped; see ADR-0005) always remove the
 # IPv6 configuration generated upstream or left over from an IPv6-enabled
@@ -117,19 +115,6 @@ for candidate in $(uci -q show uhttpd | sed -n 's/^uhttpd\.\([^.]*\)=uhttpd$/\1/
 done
 
 if [ ! -f "$NETWORK_MARKER" ]; then
-	# Software flow offloading only: flow_offloading=1 with
-	# flow_offloading_hw unset is exactly what LuCI writes for its
-	# "Software flow offloading" choice. Fallback field-guard keeps
-	# existing settings intact when transitioning from older firmware
-	# without a marker.
-	cur_fo=$(uci -q get "firewall.@defaults[0].flow_offloading" || true)
-	cur_fo_hw=$(uci -q get "firewall.@defaults[0].flow_offloading_hw" || true)
-	if [ -z "$cur_fo" ] && [ -z "$cur_fo_hw" ]; then
-		uci set "firewall.@defaults[0].flow_offloading=1"
-		uci -q delete "firewall.@defaults[0].flow_offloading_hw" || true
-		fw_changed=1
-	fi
-
 	cur_ps=""
 	if [ -n "$globals" ]; then
 		cur_ps=$(uci -q get "network.${globals}.packet_steering" || true)
