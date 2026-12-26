@@ -15,14 +15,17 @@
 # IPv4-only images (no odhcpd shipped; see ADR-0005) always remove the
 # IPv6 configuration generated upstream or left over from an IPv6-enabled
 # image: the ULA prefix, per-interface ip6assign, any DHCPv6 WAN
-# interface, and any RA/DHCPv6/NDP dhcp options (forcing ndp=disabled),
-# and enable dnsmasq AAAA filtering.
+# interface, any RA/DHCPv6/NDP dhcp options (forcing ndp=disabled), the
+# default IPv6 firewall rules (explicit family=ipv6) and the wan6
+# membership of the wan firewall zone, and enable dnsmasq AAAA filtering.
+# (disable_ipv6 is unsupported by fw4 and intentionally not used.)
 #
 # On IPv6-enabled images, when transitioning from IPv4-only (recorded in
 # /etc/.openwrt-build/ip-variant, or no marker yet with filter_aaaa=1),
-# filter_aaaa is restored to OpenWrt's default (0) and ndp=disabled is
-# deleted so IPv6 works properly. Subsequent IPv6-enabled upgrades leave
-# user-customised filter_aaaa/ndp untouched.
+# filter_aaaa is restored to OpenWrt's default (0), ndp=disabled is
+# deleted, the default IPv6 firewall rules and the wan6 zone membership
+# are restored, so IPv6 works properly. Subsequent IPv6-enabled upgrades
+# leave user-customised filter_aaaa/ndp untouched.
 #
 # Runs once at first boot (uci-defaults semantics) and is deleted on
 # success. After a sysupgrade the new rootfs reinstalls this script, so
@@ -35,6 +38,28 @@ VARIANT_MARKER="$MARKER_DIR/ip-variant"
 fw_changed=0
 net_changed=0
 dhcp_changed=0
+wan_zone=""
+
+# Firewall zones are anonymous in the shipped config; find the wan zone
+# by its name option instead of assuming a section index.
+find_wan_zone() {
+	for candidate in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=zone$/\1/p'); do
+		if [ "$(uci -q get "firewall.${candidate}.name" || true)" = "wan" ]; then
+			wan_zone="$candidate"
+			return
+		fi
+	done
+	wan_zone=""
+}
+
+firewall_rule_named() {
+	for candidate in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=rule$/\1/p'); do
+		if [ "$(uci -q get "firewall.${candidate}.name" || true)" = "$1" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
 
 # Packet steering lives in the (named, config_generate-created)
 # globals section; find it by type instead of assuming the name.
@@ -111,6 +136,38 @@ if [ ! -x /usr/sbin/odhcpd ]; then
 	net_changed=1
 	dhcp_changed=1
 
+	# Delete the default IPv6 firewall rules (explicit family=ipv6
+	# only; custom rules without an explicit family and redirects
+	# are left alone, see ADR-0005) and the wan6 membership of the
+	# wan zone, whose interface was deleted above. Deleting an
+	# anonymous section renumbers the following ones, so rescan
+	# from the top after every deletion instead of acting on a
+	# captured index list.
+	fw_guard=0
+	while [ "$fw_guard" -lt 64 ]; do
+		fw_guard=$((fw_guard + 1))
+		ipv6_rule=""
+		for candidate in $(uci -q show firewall | sed -n 's/^firewall\.\([^.]*\)=rule$/\1/p'); do
+			if [ "$(uci -q get "firewall.${candidate}.family" || true)" = "ipv6" ]; then
+				ipv6_rule="$candidate"
+				break
+			fi
+		done
+		[ -z "$ipv6_rule" ] && break
+		uci -q delete "firewall.${ipv6_rule}" || true
+		fw_changed=1
+	done
+
+	find_wan_zone
+	if [ -n "$wan_zone" ]; then
+		case " $(uci -q get "firewall.${wan_zone}.network" || true) " in
+		*" wan6 "*)
+			uci -q del_list "firewall.${wan_zone}.network=wan6" || true
+			fw_changed=1
+			;;
+		esac
+	fi
+
 	mkdir -p "$MARKER_DIR"
 	printf '%s\n' "ipv4-only" > "$VARIANT_MARKER"
 else
@@ -127,6 +184,76 @@ else
 			fi
 		done
 		dhcp_changed=1
+
+		# Restore the default IPv6 firewall rules deleted on
+		# IPv4-only images (exact upstream fw4 template
+		# definitions; each only added when no rule with that
+		# name exists) and the wan6 membership of the wan zone.
+		if ! firewall_rule_named 'Allow-DHCPv6'; then
+			s=$(uci add firewall rule)
+			uci set "firewall.${s}.name=Allow-DHCPv6"
+			uci set "firewall.${s}.src=wan"
+			uci set "firewall.${s}.proto=udp"
+			uci set "firewall.${s}.dest_port=546"
+			uci set "firewall.${s}.family=ipv6"
+			uci set "firewall.${s}.target=ACCEPT"
+			fw_changed=1
+		fi
+
+		if ! firewall_rule_named 'Allow-MLD'; then
+			s=$(uci add firewall rule)
+			uci set "firewall.${s}.name=Allow-MLD"
+			uci set "firewall.${s}.src=wan"
+			uci set "firewall.${s}.proto=icmp"
+			uci set "firewall.${s}.src_ip=fe80::/10"
+			for icmp_type in '130/0' '131/0' '132/0' '143/0'; do
+				uci add_list "firewall.${s}.icmp_type=${icmp_type}"
+			done
+			uci set "firewall.${s}.family=ipv6"
+			uci set "firewall.${s}.target=ACCEPT"
+			fw_changed=1
+		fi
+
+		if ! firewall_rule_named 'Allow-ICMPv6-Input'; then
+			s=$(uci add firewall rule)
+			uci set "firewall.${s}.name=Allow-ICMPv6-Input"
+			uci set "firewall.${s}.src=wan"
+			uci set "firewall.${s}.proto=icmp"
+			for icmp_type in echo-request echo-reply destination-unreachable packet-too-big time-exceeded bad-header unknown-header-type router-solicitation neighbour-solicitation router-advertisement neighbour-advertisement; do
+				uci add_list "firewall.${s}.icmp_type=${icmp_type}"
+			done
+			uci set "firewall.${s}.limit=1000/sec"
+			uci set "firewall.${s}.family=ipv6"
+			uci set "firewall.${s}.target=ACCEPT"
+			fw_changed=1
+		fi
+
+		if ! firewall_rule_named 'Allow-ICMPv6-Forward'; then
+			s=$(uci add firewall rule)
+			uci set "firewall.${s}.name=Allow-ICMPv6-Forward"
+			uci set "firewall.${s}.src=wan"
+			uci set "firewall.${s}.dest=*"
+			uci set "firewall.${s}.proto=icmp"
+			for icmp_type in echo-request echo-reply destination-unreachable packet-too-big time-exceeded bad-header unknown-header-type; do
+				uci add_list "firewall.${s}.icmp_type=${icmp_type}"
+			done
+			uci set "firewall.${s}.limit=1000/sec"
+			uci set "firewall.${s}.family=ipv6"
+			uci set "firewall.${s}.target=ACCEPT"
+			fw_changed=1
+		fi
+
+		find_wan_zone
+		if [ -n "$wan_zone" ]; then
+			case " $(uci -q get "firewall.${wan_zone}.network" || true) " in
+			*" wan6 "*)
+				;;
+			*)
+				uci add_list "firewall.${wan_zone}.network=wan6" || true
+				fw_changed=1
+				;;
+			esac
+		fi
 	fi
 
 	mkdir -p "$MARKER_DIR"

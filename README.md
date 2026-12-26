@@ -155,16 +155,18 @@ or upstream default (`UTC`/`GMT0`).
 - On IPv4-only images (always run, including after sysupgrade): removes
   the IPv6 settings generated at first boot or preserved from an
   IPv6-enabled image (ULA prefix, `ip6assign`, DHCPv6 WAN interface,
-  RA/DHCPv6 options; forces `ndp=disabled`), since the IPv6 service
+  RA/DHCPv6 options, the default IPv6 firewall rules and the `wan6`
+  zone membership; forces `ndp=disabled`), since the IPv6 service
   packages are not shipped (kernel IPv6 remains; ADR-0005). AAAA
   replies are also filtered in dnsmasq (`filter_aaaa=1`), so clients
   using the router as resolver get IPv4 only (DoH/alternate resolvers
   bypass this).
 - On IPv6-enabled images when transitioning from IPv4-only (tracked in
   `/etc/.openwrt-build/ip-variant`, or no marker yet with
-  `filter_aaaa=1`): restores `filter_aaaa=0` and deletes `ndp=disabled`
-  to match upstream OpenWrt defaults so IPv6 works properly. Subsequent
-  IPv6-enabled upgrades leave user-customised `filter_aaaa`/`ndp`
+  `filter_aaaa=1`): restores `filter_aaaa=0`, deletes `ndp=disabled`,
+  recreates the default IPv6 firewall rules and the `wan6` zone
+  membership to match upstream OpenWrt defaults so IPv6 works
+  properly. Subsequent IPv6-enabled upgrades leave user-customised `filter_aaaa`/`ndp`
   untouched.
 
 To change the defaults before building, edit

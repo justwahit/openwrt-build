@@ -339,7 +339,7 @@ jobs:
           body: |
             OpenWrt firmware for the Xiaomi Redmi Router AC2100, built by GitHub Actions from this repository (OpenWrt `${{ needs.build.outputs.openwrt_ref }}`, built on ${{ needs.build.outputs.build_date }} from wrapper commit `${{ needs.build.outputs.short_sha }}`).
 
-            Variant: `${{ needs.build.outputs.ipv6_enabled == 'true' && 'IPv6-enabled' || 'IPv4-only (default)' }}` — IPv4-only images ship no IPv6 services (odhcp6c/odhcpd excluded at build time, generated IPv6 config removed at first boot; the kernel IPv6 stack remains). Enable IPv6 per build via the `enable_ipv6` workflow input.
+            Variant: `${{ needs.build.outputs.ipv6_enabled == 'true' && 'IPv6-enabled' || 'IPv4-only (default)' }}` — IPv4-only images ship no IPv6 services (odhcp6c/odhcpd excluded at build time, generated IPv6 config and default IPv6 firewall rules removed at first boot; the kernel IPv6 stack remains). Enable IPv6 per build via the `enable_ipv6` workflow input.
 
             Files:
             - `*-sysupgrade.bin` — upgrade from an existing OpenWrt installation (or via Breed).
