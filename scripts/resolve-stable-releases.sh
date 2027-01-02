@@ -21,12 +21,33 @@ fetch_latest_release() {
 	fi
 }
 
+fetch_release() {
+	repository="$1"
+	tag="${2:-}"
+	if [ -n "$tag" ]; then
+		if [ -n "${GITHUB_TOKEN:-}" ]; then
+			curl -fsSL --retry 2 \
+				-H "Authorization: Bearer ${GITHUB_TOKEN}" \
+				-H "Accept: application/vnd.github+json" \
+				-H "X-GitHub-Api-Version: 2022-11-28" \
+				"${api_root}/${repository}/releases/tags/${tag}"
+		else
+			curl -fsSL --retry 2 \
+				-H "Accept: application/vnd.github+json" \
+				-H "X-GitHub-Api-Version: 2022-11-28" \
+				"${api_root}/${repository}/releases/tags/${tag}"
+		fi
+	else
+		fetch_latest_release "$repository"
+	fi
+}
+
 write_output() {
 	printf '%s=%s\n' "$1" "$2" >> "$output_file"
 }
 
-openwrt_release="$(fetch_latest_release openwrt/openwrt)"
-vantage_release="$(fetch_latest_release anothaDev/luci-theme-vantage)"
+openwrt_release="$(fetch_release openwrt/openwrt "${OPENWRT_TAG_OVERRIDE:-}")"
+vantage_release="$(fetch_release anothaDev/luci-theme-vantage "${VANTAGE_TAG_OVERRIDE:-}")"
 
 openwrt_tag="$(printf '%s' "$openwrt_release" | jq -er '
 	select(.draft == false and .prerelease == false) | .tag_name

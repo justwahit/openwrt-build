@@ -3,6 +3,15 @@ run-name: Redmi AC2100 stable firmware build
 
 on:
   workflow_dispatch:
+    inputs:
+      openwrt_tag:
+        description: "Verified OpenWrt release tag"
+        required: false
+        type: string
+      vantage_tag:
+        description: "Verified Vantage release tag"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -22,6 +31,8 @@ jobs:
         id: releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENWRT_TAG_OVERRIDE: ${{ inputs.openwrt_tag }}
+          VANTAGE_TAG_OVERRIDE: ${{ inputs.vantage_tag }}
         run: sh scripts/resolve-stable-releases.sh
 
       - name: Stop if Vantage does not support this OpenWrt release
