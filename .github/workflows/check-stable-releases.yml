@@ -1,6 +1,7 @@
 name: Check stable releases
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "17 3 * * *"
 
