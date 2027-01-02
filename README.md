@@ -30,8 +30,8 @@ the separate NAND images, plus the build manifest and checksums.
   the LAN access point for each radio.
 
 **Security:** every image uses the same well-known Wi-Fi password,
-`12345678`. Change it before using the router on a network you do not fully
-trust. The optional root password, LAN address, and PPPoE values in the
+`12345678`, and root password, `password`. Change both before using the router
+on a network you do not fully trust. The LAN address and PPPoE values in the
 first-boot script are unset.
 
 Wi-Fi country settings must comply with the regulations where the router is

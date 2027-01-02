@@ -3,7 +3,7 @@ set -eu
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 temp_dir="$(mktemp -d)"
-trap 'rm -f "$temp_dir/uci" "$temp_dir/uci.log" "$temp_dir/setup.log"; rmdir "$temp_dir"' EXIT
+trap 'rm -f "$temp_dir/uci" "$temp_dir/uci.log" "$temp_dir/setup.log" "$temp_dir/passwd" "$temp_dir/passwd.log"; rmdir "$temp_dir"' EXIT
 
 cat > "$temp_dir/uci" <<'MOCK_UCI'
 #!/bin/sh
@@ -44,8 +44,19 @@ esac
 MOCK_UCI
 chmod +x "$temp_dir/uci"
 
-PATH="$temp_dir:$PATH" UCI_LOG="$temp_dir/uci.log" SETUP_LOG="$temp_dir/setup.log" \
+cat > "$temp_dir/passwd" <<'MOCK_PASSWD'
+#!/bin/sh
+cat > "$PASSWD_LOG"
+MOCK_PASSWD
+chmod +x "$temp_dir/passwd"
+
+PATH="$temp_dir:$PATH" UCI_LOG="$temp_dir/uci.log" PASSWD_LOG="$temp_dir/passwd.log" SETUP_LOG="$temp_dir/setup.log" \
 	sh "$repo_root/files/etc/uci-defaults/zzzz-redmi-ac2100"
+
+if ! printf 'password\npassword\n' | cmp - "$temp_dir/passwd.log"; then
+	echo "Root password was not applied as expected." >&2
+	exit 1
+fi
 
 for setting in \
 	"system.@system[0].hostname=Redmi-AC2100" \
