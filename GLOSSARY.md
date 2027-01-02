@@ -17,5 +17,9 @@ the router's firmware.
 An official, versioned OpenWrt or Vantage release that is not marked as a
 prerelease.
 
+**LAN gateway address**:
+The IP address assigned to the router's local network interface and used by
+devices on that network to reach the router.
+
 **Vantage package set**:
 The Vantage LuCI theme and dashboard included in the firmware.

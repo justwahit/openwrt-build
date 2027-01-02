@@ -27,11 +27,14 @@ the separate NAND images, plus the build manifest and checksums.
 - Vantage theme and dashboard; optional add-ons are not included
 - The first-boot script configures SSID `OpenWrt` and password `12345678` on
   the LAN access point for each radio.
+- LAN gateway address: `192.168.77.1/24`. This is less common than
+  `192.168.0.1` or `192.168.1.1`, but may still overlap with an existing
+  network.
 
 **Security:** every image uses the same well-known Wi-Fi password,
 `12345678`, and root password, `password`. Change both before using the router
-on a network you do not fully trust. The LAN address and PPPoE values in the
-first-boot script are unset.
+on a network you do not fully trust. PPPoE values in the first-boot script are
+unset.
 
 Wi-Fi country settings must comply with the regulations where the router is
 operated.

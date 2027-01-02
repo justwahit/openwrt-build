@@ -72,6 +72,7 @@ for setting in \
 	"wireless.@wifi-iface[1].ssid=OpenWrt" \
 	"wireless.@wifi-iface[1].encryption=psk2" \
 	"wireless.@wifi-iface[1].key=12345678" \
+	"network.lan.ipaddr=192.168.77.1/24" \
 	"luci.main.mediaurlbase=/luci-static/vantage"; do
 	if ! grep -Fxq "$setting" "$temp_dir/uci.log"; then
 		echo "Expected UCI setting was not applied: $setting" >&2
