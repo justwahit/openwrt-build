@@ -1,0 +1,83 @@
+#!/bin/sh
+
+wlan_name="OpenWrt"
+wlan_password="12345678"
+#
+# root_password=""
+#
+# For 24.10 and earlier, the 'netmask' will default to '255.255.255.0':
+# lan_ip_address="192.168.1.1"
+#
+# But, make sure to use CIDR notation for 25.12 and later:
+# lan_ip_address="192.168.1.1/24"
+#
+# pppoe_username=""
+# pppoe_password=""
+
+exec >"${SETUP_LOG:-/tmp/setup.log}" 2>&1
+set -e
+
+if [ -n "$root_password" ]; then
+	(echo "$root_password"; sleep 1; echo "$root_password") | passwd >/dev/null
+fi
+
+uci set system.@system[0].hostname="Redmi-AC2100"
+uci set system.@system[0].zonename="Asia/Jakarta"
+uci set system.@system[0].timezone="WIB-7"
+uci commit system
+
+radio_sections="$(uci -q show wireless | sed -n 's/^wireless\.\(.*\)=wifi-device$/\1/p')"
+if [ -z "$radio_sections" ]; then
+	echo "No wireless radio sections found; first-boot configuration cannot continue." >&2
+	exit 1
+fi
+
+for radio in $radio_sections; do
+	uci set "wireless.${radio}.country=US"
+done
+
+if [ -n "$wlan_name" ] && [ -n "$wlan_password" ] && [ "${#wlan_password}" -ge 8 ]; then
+	iface_sections="$(uci -q show wireless | sed -n 's/^wireless\.\(.*\)=wifi-iface$/\1/p')"
+	for radio in $radio_sections; do
+		uci set "wireless.${radio}.disabled=0"
+		configured=0
+		for iface in $iface_sections; do
+			iface_device="$(uci -q get "wireless.${iface}.device" 2>/dev/null || true)"
+			iface_mode="$(uci -q get "wireless.${iface}.mode" 2>/dev/null || true)"
+			iface_network="$(uci -q get "wireless.${iface}.network" 2>/dev/null || true)"
+			if [ "$iface_device" != "$radio" ] || [ "$iface_mode" != "ap" ] || [ "$iface_network" != "lan" ]; then
+				continue
+			fi
+
+			uci set "wireless.${iface}.disabled=0"
+			uci set "wireless.${iface}.encryption=psk2"
+			uci set "wireless.${iface}.ssid=${wlan_name}"
+			uci set "wireless.${iface}.key=${wlan_password}"
+			configured=1
+			break
+		done
+
+		if [ "$configured" -ne 1 ]; then
+			echo "No LAN access-point interface found for radio ${radio}." >&2
+			exit 1
+		fi
+	done
+fi
+uci commit wireless
+
+if [ -n "$lan_ip_address" ]; then
+	uci set network.lan.ipaddr="$lan_ip_address"
+	uci commit network
+fi
+
+if [ -n "$pppoe_username" ] && [ -n "$pppoe_password" ]; then
+	uci set network.wan.proto=pppoe
+	uci set network.wan.username="$pppoe_username"
+	uci set network.wan.password="$pppoe_password"
+	uci commit network
+fi
+
+uci set luci.main.mediaurlbase="/luci-static/vantage"
+uci commit luci
+
+echo "All done!"

@@ -1,0 +1,140 @@
+name: Build firmware
+run-name: Redmi AC2100 stable firmware build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redmi-ac2100-firmware-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out firmware configuration
+        uses: actions/checkout@v4
+
+      - name: Resolve latest stable releases
+        id: releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: sh scripts/resolve-stable-releases.sh
+
+      - name: Stop if Vantage does not support this OpenWrt release
+        if: steps.releases.outputs.compatible != 'true'
+        env:
+          REASON: ${{ steps.releases.outputs.reason }}
+          OPENWRT_TAG: ${{ steps.releases.outputs.openwrt_tag }}
+        run: |
+          {
+            echo "## Firmware build not started"
+            echo
+            echo "OpenWrt ${OPENWRT_TAG} has no verified compatible Vantage feed."
+            echo
+            echo "${REASON}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::${REASON}"
+          exit 1
+
+      - name: Download OpenWrt ImageBuilder
+        id: imagebuilder
+        env:
+          OPENWRT_VERSION: ${{ steps.releases.outputs.openwrt_version }}
+        run: |
+          set -euo pipefail
+          archive="openwrt-imagebuilder-${OPENWRT_VERSION}-ramips-mt7621.Linux-x86_64.tar.zst"
+          url="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/ramips/mt7621/${archive}"
+          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/$archive"
+          mkdir "$RUNNER_TEMP/imagebuilder"
+          tar --zstd -xf "$RUNNER_TEMP/$archive" \
+            --directory "$RUNNER_TEMP/imagebuilder" --strip-components=1
+          echo "directory=$RUNNER_TEMP/imagebuilder" >> "$GITHUB_OUTPUT"
+
+      - name: Configure the signed Vantage feed
+        env:
+          IMAGEBUILDER_DIR: ${{ steps.imagebuilder.outputs.directory }}
+          FEED_URL: ${{ steps.releases.outputs.feed_url }}
+          KEY_URL: ${{ steps.releases.outputs.key_url }}
+          KEY_SHA256: ${{ steps.releases.outputs.key_sha256 }}
+          KEY_FILENAME: ${{ steps.releases.outputs.key_filename }}
+          FEED_TYPE: ${{ steps.releases.outputs.feed_type }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "$KEY_URL" --output "$RUNNER_TEMP/$KEY_FILENAME"
+          echo "$KEY_SHA256  $RUNNER_TEMP/$KEY_FILENAME" | sha256sum --check
+          install -m 0644 "$RUNNER_TEMP/$KEY_FILENAME" "$IMAGEBUILDER_DIR/keys/$KEY_FILENAME"
+          mkdir -p files/etc/apk/keys files/etc/apk/repositories.d
+          install -m 0644 "$RUNNER_TEMP/$KEY_FILENAME" "files/etc/apk/keys/$KEY_FILENAME"
+          printf '%s\n' "$FEED_URL" > files/etc/apk/repositories.d/vantage.list
+          sed -i '/^CONFIG_SIGNATURE_CHECK=/d' "$IMAGEBUILDER_DIR/.config"
+          printf '%s\n' 'CONFIG_SIGNATURE_CHECK=y' >> "$IMAGEBUILDER_DIR/.config"
+
+          case "$FEED_TYPE" in
+            apk)
+              printf '%s\n' "$FEED_URL" >> "$IMAGEBUILDER_DIR/repositories"
+              ;;
+            *)
+              echo "::error::Unsupported package manager: $FEED_TYPE"
+              exit 1
+              ;;
+          esac
+
+      - name: Build Redmi AC2100 firmware
+        env:
+          IMAGEBUILDER_DIR: ${{ steps.imagebuilder.outputs.directory }}
+          OPENWRT_TAG: ${{ steps.releases.outputs.openwrt_tag }}
+          OPENWRT_VERSION: ${{ steps.releases.outputs.openwrt_version }}
+          OPENWRT_PUBLISHED_AT: ${{ steps.releases.outputs.openwrt_published_at }}
+          VANTAGE_TAG: ${{ steps.releases.outputs.vantage_tag }}
+          VANTAGE_PACKAGE_VERSION: ${{ steps.releases.outputs.vantage_package_version }}
+          VANTAGE_PUBLISHED_AT: ${{ steps.releases.outputs.vantage_published_at }}
+        run: |
+          set -euo pipefail
+          packages="luci luci-theme-vantage=$VANTAGE_PACKAGE_VERSION luci-app-vantage=$VANTAGE_PACKAGE_VERSION luci-app-vantage-aps=$VANTAGE_PACKAGE_VERSION luci-app-vantage-traffic=$VANTAGE_PACKAGE_VERSION luci-app-vantage-tailscale=$VANTAGE_PACKAGE_VERSION luci-app-vantage-updater=$VANTAGE_PACKAGE_VERSION"
+          cd "$IMAGEBUILDER_DIR"
+          make info > "$RUNNER_TEMP/imagebuilder-info.txt"
+          grep -Fq 'xiaomi_redmi-router-ac2100:' "$RUNNER_TEMP/imagebuilder-info.txt"
+          make image \
+            PROFILE="xiaomi_redmi-router-ac2100" \
+            PACKAGES="$packages" \
+            FILES="$GITHUB_WORKSPACE/files"
+
+          output_dir="$IMAGEBUILDER_DIR/bin/targets/ramips/mt7621"
+          mkdir -p "$RUNNER_TEMP/firmware"
+          find "$output_dir" -maxdepth 1 -type f -name '*xiaomi_redmi-router-ac2100*' \
+            -exec cp -t "$RUNNER_TEMP/firmware" {} +
+          if [ -f "$output_dir/sha256sums" ]; then
+            cp "$output_dir/sha256sums" "$RUNNER_TEMP/firmware/"
+          fi
+          for image in sysupgrade.bin kernel1.bin rootfs0.bin; do
+            if ! find "$RUNNER_TEMP/firmware" -maxdepth 1 -type f -name "*$image" -print -quit | grep -q .; then
+              echo "::error::Expected device profile output $image was not produced."
+              exit 1
+            fi
+          done
+
+          {
+            echo "## Redmi AC2100 firmware"
+            echo
+            echo "- OpenWrt: \`${OPENWRT_TAG}\`"
+            echo "- Vantage: \`${VANTAGE_TAG}\` (package version \`${VANTAGE_PACKAGE_VERSION}\`)"
+            echo "- Device profile: \`xiaomi_redmi-router-ac2100\`"
+            echo "- Output: sysupgrade and separate NAND images"
+            echo "- OpenWrt release published: ${OPENWRT_PUBLISHED_AT}"
+            echo "- Vantage release published: ${VANTAGE_PUBLISHED_AT}"
+            echo
+            echo "### Files"
+            find "$RUNNER_TEMP/firmware" -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: redmi-ac2100-openwrt-${{ steps.releases.outputs.openwrt_version }}-vantage-${{ steps.releases.outputs.vantage_tag }}
+          path: ${{ runner.temp }}/firmware/
+          if-no-files-found: error
+          compression-level: 0

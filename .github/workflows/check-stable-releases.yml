@@ -1,0 +1,120 @@
+name: Check stable releases
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: redmi-ac2100-release-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out firmware configuration
+        uses: actions/checkout@v4
+
+      - name: Resolve latest stable releases and verify compatibility
+        id: releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: sh scripts/resolve-stable-releases.sh
+
+      - name: Report incompatible release pair
+        if: steps.releases.outputs.compatible != 'true'
+        env:
+          OPENWRT_TAG: ${{ steps.releases.outputs.openwrt_tag }}
+          VANTAGE_TAG: ${{ steps.releases.outputs.vantage_tag }}
+          VANTAGE_PACKAGE_VERSION: ${{ steps.releases.outputs.vantage_package_version }}
+          REASON: ${{ steps.releases.outputs.reason }}
+        run: |
+          {
+            echo "## Firmware build deferred"
+            echo
+            echo "- OpenWrt: \`${OPENWRT_TAG}\`"
+            echo "- Vantage: \`${VANTAGE_TAG}\` (package version \`${VANTAGE_PACKAGE_VERSION}\`)"
+            echo
+            echo "${REASON}"
+            echo
+            echo "No firmware build was dispatched."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::${REASON}"
+
+      - name: Check whether an upstream release is newer than the last build
+        id: update
+        if: steps.releases.outputs.compatible == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENWRT_PUBLISHED_AT: ${{ steps.releases.outputs.openwrt_published_at }}
+          VANTAGE_PUBLISHED_AT: ${{ steps.releases.outputs.vantage_published_at }}
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/build-firmware.yml/runs?per_page=1")"
+          last_build_at="$(printf '%s' "$response" | jq -r '.workflow_runs[0].created_at // empty')"
+
+          if [ -z "$last_build_at" ]; then
+            should_build=true
+            reason="No previous firmware build was found."
+          else
+            last_build_epoch="$(date -u -d "$last_build_at" +%s)"
+            openwrt_epoch="$(date -u -d "$OPENWRT_PUBLISHED_AT" +%s)"
+            vantage_epoch="$(date -u -d "$VANTAGE_PUBLISHED_AT" +%s)"
+            if [ "$openwrt_epoch" -gt "$last_build_epoch" ] || [ "$vantage_epoch" -gt "$last_build_epoch" ]; then
+              should_build=true
+              reason="A newer stable OpenWrt or Vantage release was published."
+            else
+              should_build=false
+              reason="The latest stable OpenWrt and Vantage releases were already built."
+            fi
+          fi
+
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch firmware build
+        if: steps.releases.outputs.compatible == 'true' && steps.update.outputs.should_build == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+          REASON: ${{ steps.update.outputs.reason }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --request POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/build-firmware.yml/dispatches" \
+            -d "$(jq -nc --arg ref "$DEFAULT_BRANCH" '{ref: $ref}')"
+          {
+            echo "## Firmware build dispatched"
+            echo
+            echo "${REASON}"
+            echo
+            echo "The **Build firmware** workflow will resolve and build the current stable release pair."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report no release update
+        if: steps.releases.outputs.compatible == 'true' && steps.update.outputs.should_build == 'false'
+        env:
+          OPENWRT_TAG: ${{ steps.releases.outputs.openwrt_tag }}
+          VANTAGE_TAG: ${{ steps.releases.outputs.vantage_tag }}
+          VANTAGE_PACKAGE_VERSION: ${{ steps.releases.outputs.vantage_package_version }}
+          REASON: ${{ steps.update.outputs.reason }}
+        run: |
+          {
+            echo "## No firmware build needed"
+            echo
+            echo "- OpenWrt: \`${OPENWRT_TAG}\`"
+            echo "- Vantage: \`${VANTAGE_TAG}\` (package version \`${VANTAGE_PACKAGE_VERSION}\`)"
+            echo
+            echo "${REASON}"
+          } >> "$GITHUB_STEP_SUMMARY"
