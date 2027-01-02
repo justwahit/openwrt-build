@@ -18,4 +18,4 @@ An official, versioned OpenWrt or Vantage release that is not marked as a
 prerelease.
 
 **Vantage package set**:
-The Vantage LuCI theme and dashboard together with its four optional add-ons.
+The Vantage LuCI theme and dashboard included in the firmware.

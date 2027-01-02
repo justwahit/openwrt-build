@@ -92,13 +92,7 @@ if [ "$openwrt_major" -gt 25 ] || { [ "$openwrt_major" -eq 25 ] && [ "$openwrt_m
 fi
 
 if [ "$compatible" = true ]; then
-	for package in \
-		luci-theme-vantage \
-		luci-app-vantage \
-		luci-app-vantage-aps \
-		luci-app-vantage-traffic \
-		luci-app-vantage-tailscale \
-		luci-app-vantage-updater; do
+	for package in luci-theme-vantage luci-app-vantage; do
 		asset="$(printf '%s' "$vantage_release" | jq -er \
 			--arg package "$package" --arg version "$vantage_version" '
 			[.assets[]?.name | select(startswith($package + "-" + $version + "-r") and endswith(".apk"))]

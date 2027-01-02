@@ -24,8 +24,7 @@ the separate NAND images, plus the build manifest and checksums.
 - Time zone: `Asia/Jakarta`
 - Wi-Fi country: `US` on each detected radio
 - Default LuCI theme: Vantage
-- Vantage theme, dashboard, and all four optional add-ons:
-  APS, traffic (experimental), Tailscale, and updater
+- Vantage theme and dashboard; optional add-ons are not included
 - The first-boot script configures SSID `OpenWrt` and password `12345678` on
   the LAN access point for each radio.
 

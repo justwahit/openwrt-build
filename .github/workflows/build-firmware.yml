@@ -105,7 +105,7 @@ jobs:
           VANTAGE_PUBLISHED_AT: ${{ steps.releases.outputs.vantage_published_at }}
         run: |
           set -euo pipefail
-          packages="luci luci-theme-vantage luci-app-vantage luci-app-vantage-aps luci-app-vantage-traffic luci-app-vantage-tailscale luci-app-vantage-updater"
+          packages="luci luci-theme-vantage luci-app-vantage"
           cd "$IMAGEBUILDER_DIR"
           make info > "$RUNNER_TEMP/imagebuilder-info.txt"
           grep -Fq 'xiaomi_redmi-router-ac2100:' "$RUNNER_TEMP/imagebuilder-info.txt"
